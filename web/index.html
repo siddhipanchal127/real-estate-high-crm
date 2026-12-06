@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <title>Real Estate High · Lead desk</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="Real Estate High home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" role="img">
+              <path d="M10 22.5 24 11l14 11.5v15a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2z"/>
+              <path class="brand-cut" d="M18 39V27h12v12M21 27v12M27 27v12"/>
+            </svg>
+          </span>
+          <span><strong>REAL ESTATE</strong><small>HIGH · CRM</small></span>
+        </a>
+        <div class="workspace-label">WORKSPACE</div>
+        <nav aria-label="Main navigation">
+          <a class="nav-link active" href="#leads"><span class="nav-icon">▦</span> Lead desk <span class="nav-count" id="lead-count">—</span></a>
+          <a class="nav-link" href="#metrics"><span class="nav-icon">⌁</span> Pipeline</a>
+          <a class="nav-link" id="team-nav" href="#team" hidden><span class="nav-icon">◎</span> Team</a>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="secure-note"><span class="status-dot"></span><span>Private workspace<small>Role-protected access</small></span></div>
+          <button class="nav-link signout" id="signout" type="button" hidden><span class="nav-icon">↪</span> Sign out</button>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="breadcrumbs">Workspace <span>/</span> <strong>Lead desk</strong></div>
+          <div class="top-actions">
+            <span class="user-chip" id="user-chip" hidden></span>
+            <button class="account-button" id="account-button" type="button" hidden>Account</button>
+            <button class="icon-button" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">◐</button>
+            <div class="avatar" id="avatar" aria-hidden="true">RH</div>
+          </div>
+        </header>
+
+        <section class="content">
+          <div id="login-view" class="login-layout">
+            <div class="login-copy">
+              <span class="eyebrow"><span class="status-dot"></span> YOUR PROPERTY PIPELINE</span>
+              <h1>Every lead,<br><em>closer to home.</em></h1>
+              <p>A considered space to manage enquiries, keep conversations moving, and turn the right opportunity into a set of keys.</p>
+              <div class="login-stat"><strong>One clear view.</strong><span>From first hello to handover.</span></div>
+            </div>
+            <form class="login-card" id="login-form">
+              <div class="card-kicker">WELCOME BACK</div>
+              <h2>Sign in to your desk</h2>
+              <p class="muted">Use your workspace credentials to continue.</p>
+              <label for="email">Work email</label>
+              <input id="email" name="email" type="email" autocomplete="username" placeholder="you@agency.com" required>
+              <label for="password">Password</label>
+              <input id="password" name="password" type="password" autocomplete="current-password" required>
+              <button class="button button-primary login-submit" type="submit">Enter workspace <span>→</span></button>
+              <div id="login-error" class="form-error" role="alert"></div>
+              <div class="demo-hint">Demo credentials are listed in README.md.</div>
+            </form>
+          </div>
+
+          <div id="dashboard-view" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow" id="dashboard-date">TODAY, YOUR WAY</span>
+                <h1>Good work starts <em>here.</em></h1>
+                <p class="muted">A clear view of the conversations that move people home.</p>
+              </div>
+              <button class="button button-primary" id="new-lead-button" type="button"><span>＋</span> Add a lead</button>
+            </div>
+            <div class="metrics" id="metrics" aria-label="Pipeline overview"></div>
+            <section class="panel" id="leads">
+              <div class="panel-heading">
+                <div><h2>Your leads</h2><p class="muted">Every enquiry, thoughtfully organized.</p></div>
+                <label class="sr-only" for="stage-filter">Filter by pipeline stage</label>
+                <select id="stage-filter">
+                  <option value="">All stages</option>
+                  <option value="new">New</option><option value="contacted">Contacted</option>
+                  <option value="qualified">Qualified</option><option value="viewing_scheduled">Viewing scheduled</option>
+                  <option value="offer_made">Offer made</option><option value="negotiation">Negotiation</option>
+                  <option value="won">Won</option><option value="lost">Lost</option>
+                </select>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>PERSON</th><th>PROPERTY</th><th>ENQUIRY</th><th>PIPELINE</th><th>ADDED</th></tr></thead>
+                  <tbody id="lead-rows"></tbody>
+                </table>
+                <div class="empty-state" id="empty-state" hidden>No leads in this view yet. Add one to get started.</div>
+              </div>
+            </section>
+            <section class="panel team-panel" id="team" hidden>
+              <div class="panel-heading">
+                <div><h2>Workspace team</h2><p class="muted">People with access to this CRM.</p></div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>TEAM MEMBER</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th></tr></thead>
+                  <tbody id="team-rows"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </section>
+        <footer class="footer"><span>REAL ESTATE HIGH</span><span>Thoughtful service. Better moves.</span></footer>
+      </main>
+    </div>
+
+    <dialog id="lead-dialog">
+      <form method="dialog" class="dialog-close-row"><button class="icon-button" aria-label="Close dialog">×</button></form>
+      <div class="card-kicker">NEW ENQUIRY</div>
+      <h2>Add a lead</h2>
+      <form id="lead-form" class="lead-form">
+        <label for="lead-name">Full name</label><input id="lead-name" name="fullName" required minlength="2">
+        <div class="form-pair"><div><label for="lead-email">Email</label><input id="lead-email" name="email" type="email"></div><div><label for="lead-phone">Phone</label><input id="lead-phone" name="phone" type="tel"></div></div>
+        <div class="form-pair">
+          <div><label for="lead-source">Source</label><select id="lead-source" name="source"><option value="website">Website</option><option value="referral">Referral</option><option value="phone">Phone</option><option value="walk_in">Walk-in</option><option value="portal">Property portal</option><option value="social">Social</option><option value="other">Other</option></select></div>
+          <div><label for="lead-type">Property interest</label><select id="lead-type" name="propertyType"><option value="rental">Rental</option><option value="resale">Resale</option></select></div>
+        </div>
+        <label for="lead-area">Preferred area</label><input id="lead-area" name="preferredArea">
+        <div id="lead-form-error" class="form-error" role="alert"></div>
+        <button class="button button-primary login-submit" type="submit">Save lead <span>→</span></button>
+      </form>
+    </dialog>
+    <dialog id="account-dialog">
+      <form method="dialog" class="dialog-close-row"><button class="icon-button" aria-label="Close dialog">×</button></form>
+      <div class="card-kicker">ACCOUNT SETTINGS</div>
+      <h2>Update your sign-in</h2>
+      <p class="muted account-description">Confirm your current password to change your email or password.</p>
+      <form id="account-form" class="lead-form">
+        <label for="account-email">Work email</label><input id="account-email" name="email" type="email" autocomplete="email" required>
+        <label for="account-current-password">Current password</label><input id="account-current-password" name="currentPassword" type="password" autocomplete="current-password" required>
+        <label for="account-new-password">New password <span class="muted">(optional, 12+ characters)</span></label><input id="account-new-password" name="newPassword" type="password" autocomplete="new-password" minlength="12">
+        <div id="account-form-error" class="form-error" role="alert"></div>
+        <button class="button button-primary login-submit" type="submit">Save account changes <span>→</span></button>
+      </form>
+    </dialog>
+    <dialog id="lead-detail-dialog">
+      <form method="dialog" class="dialog-close-row"><button class="icon-button" aria-label="Close dialog">×</button></form>
+      <div class="card-kicker">LEAD DETAIL</div>
+      <h2 id="lead-detail-name">Lead</h2>
+      <p class="muted" id="lead-detail-meta"></p>
+      <div class="lead-detail-grid">
+        <div><span>Email</span><strong id="lead-detail-email">—</strong></div>
+        <div><span>Phone</span><strong id="lead-detail-phone">—</strong></div>
+        <div><span>Property</span><strong id="lead-detail-property">—</strong></div>
+        <div><span>Area</span><strong id="lead-detail-area">—</strong></div>
+      </div>
+      <form id="stage-form" class="lead-form">
+        <input id="stage-lead-id" type="hidden">
+        <label for="stage-select">Pipeline stage</label>
+        <select id="stage-select">
+          <option value="new">New</option><option value="contacted">Contacted</option>
+          <option value="qualified">Qualified</option><option value="viewing_scheduled">Viewing scheduled</option>
+          <option value="offer_made">Offer made</option><option value="negotiation">Negotiation</option>
+          <option value="won">Won</option><option value="lost">Lost</option>
+        </select>
+        <label for="stage-note">Update note <span class="muted">(optional)</span></label>
+        <input id="stage-note" maxlength="500" placeholder="Add context for the next conversation">
+        <div id="stage-form-error" class="form-error" role="alert"></div>
+        <button class="button button-primary login-submit" type="submit">Update pipeline <span>→</span></button>
+      </form>
+      <div class="history-section"><h3>Recent activity</h3><div id="lead-history"></div></div>
+    </dialog>
+    <div id="toast" class="toast" role="status"></div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

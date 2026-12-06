@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" role="img" aria-labelledby="title description">
+  <title id="title">Real Estate High CRM entity relationship diagram</title>
+  <desc id="description">Users own and assign leads; each lead has pipeline stage history authored by a user.</desc>
+  <defs>
+    <style>
+      .bg{fill:#101210}.card{fill:#171a17;stroke:#394239;stroke-width:2}.head{fill:#d3ef8b}
+      .title{font:700 19px Arial,sans-serif;fill:#1c2510}.field{font:14px Arial,sans-serif;fill:#edf0e7}
+      .muted{font:12px Arial,sans-serif;fill:#92998e}.line{fill:none;stroke:#a8c976;stroke-width:2}
+      .relation{font:12px Arial,sans-serif;fill:#d3ef8b}.pk{font-weight:bold;fill:#d3ef8b}
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L9,3 z" fill="#a8c976"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1280" height="760" rx="18"/>
+  <text x="54" y="58" font-family="Arial,sans-serif" font-size="12" font-weight="bold" letter-spacing="3" fill="#92998e">REAL ESTATE HIGH · DATA MODEL</text>
+  <text x="54" y="98" font-family="Arial,sans-serif" font-size="31" font-weight="bold" fill="#f0f1e9">A clear record, at every step.</text>
+
+  <g transform="translate(70 166)">
+    <rect class="card" width="320" height="300" rx="15"/>
+    <path class="head" d="M15 0h290a15 15 0 0 1 15 15v43H0V15A15 15 0 0 1 15 0z"/>
+    <text class="title" x="22" y="37">users</text>
+    <text class="muted" x="263" y="36">IDENTITY</text>
+    <text class="field pk" x="22" y="87">PK  id</text>
+    <text class="field" x="22" y="119">email  ·  unique</text>
+    <text class="field" x="22" y="151">password_hash</text>
+    <text class="field" x="22" y="183">full_name</text>
+    <text class="field" x="22" y="215">role  ·  admin / manager / agent</text>
+    <text class="field" x="22" y="247">created_at</text>
+  </g>
+
+  <g transform="translate(486 142)">
+    <rect class="card" width="365" height="398" rx="15"/>
+    <path class="head" d="M15 0h335a15 15 0 0 1 15 15v43H0V15A15 15 0 0 1 15 0z"/>
+    <text class="title" x="22" y="37">leads</text>
+    <text class="muted" x="287" y="36">PIPELINE</text>
+    <text class="field pk" x="22" y="87">PK  id</text>
+    <text class="field" x="22" y="119">full_name · normalized_name</text>
+    <text class="field" x="22" y="151">email · normalized_email</text>
+    <text class="field" x="22" y="183">phone · normalized_phone</text>
+    <text class="field" x="22" y="215">source · property_type</text>
+    <text class="field" x="22" y="247">preferred_area · postal_code</text>
+    <text class="field" x="22" y="279">budget_min · budget_max</text>
+    <text class="field" x="22" y="311">stage · notes</text>
+    <text class="field" x="22" y="343">FK  assigned_to · created_by</text>
+    <text class="field" x="22" y="375">created_at · updated_at</text>
+  </g>
+
+  <g transform="translate(920 220)">
+    <rect class="card" width="300" height="270" rx="15"/>
+    <path class="head" d="M15 0h270a15 15 0 0 1 15 15v43H0V15A15 15 0 0 1 15 0z"/>
+    <text class="title" x="22" y="37">lead_stage_history</text>
+    <text class="field pk" x="22" y="87">PK  id</text>
+    <text class="field" x="22" y="119">FK  lead_id</text>
+    <text class="field" x="22" y="151">from_stage · to_stage</text>
+    <text class="field" x="22" y="183">FK  changed_by</text>
+    <text class="field" x="22" y="215">note · changed_at</text>
+  </g>
+
+  <path class="line" marker-end="url(#arrow)" d="M390 320 H486"/>
+  <path class="line" marker-end="url(#arrow)" d="M851 324 H920"/>
+  <path class="line" marker-end="url(#arrow)" d="M70 440 C40 465 40 530 70 565 H1070 V490"/>
+  <rect x="70" y="593" width="1140" height="92" rx="13" fill="#171a17" stroke="#394239"/>
+  <text x="95" y="627" font-family="Arial,sans-serif" font-size="13" font-weight="bold" fill="#d3ef8b">RELATIONSHIPS &amp; INTEGRITY</text>
+  <text x="95" y="654" font-family="Arial,sans-serif" font-size="13" fill="#c1c8bc">users 1:N leads (assigned / created) · leads 1:N history · normalized contacts indexed · transactional history</text>
+</svg>

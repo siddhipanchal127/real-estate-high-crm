@@ -1,0 +1,19 @@
+{
+  "folders": [
+    {
+      "name": "Real Estate High CRM",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/node_modules": true,
+      "**/dist": true
+    },
+    "search.exclude": {
+      "**/node_modules": true,
+      "**/dist": true,
+      "**/data/*.sqlite-*": true
+    }
+  }
+}
