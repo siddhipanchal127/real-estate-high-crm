@@ -2,5 +2,6 @@
   "typescript.tsdk": "node_modules/typescript/lib",
   "editor.formatOnSave": true,
   "files.trimTrailingWhitespace": true,
-  "npm.packageManager": "npm"
+  "npm.packageManager": "npm",
+  "python.terminal.useEnvFile": true
 }
