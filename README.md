@@ -27,7 +27,25 @@ Open `http://localhost:3000`. Set `DATABASE_URL` to the pooled connection string
 
 Demo users all use the development-only password `DemoPass123!`; the login form does not prefill any credentials. Do not use the demo credentials or default seed data in a deployed environment.
 
-The original SQLite app is retained unchanged and can still be run with `npm run sqlite:dev`, `npm run sqlite:migrate`, `npm run sqlite:seed`, and `npm run sqlite:test`. PostgreSQL is used by the normal `dev`, `migrate`, `seed`, and `start` commands.
+The original SQLite app is retained unchanged and can still be run with:
+
+- `npm run sqlite:dev`
+- `npm run sqlite:migrate`
+- `npm run sqlite:seed`
+- `npm run sqlite:test`
+
+Use `npm run sqlite:admin` to safely create or update the local SQLite admin without resetting CRM data. PostgreSQL is used by the normal `dev`, `migrate`, `seed`, and `start` commands.
+
+To configure the local admin in PowerShell, enter the name and email and type a new password at the hidden prompt. This updates the existing admin while preserving its ID and all lead/history records; if no admin exists, it adds one. It refuses to modify the database if there are multiple admins or the requested email belongs to another account.
+
+```powershell
+$env:BOOTSTRAP_ADMIN_NAME = Read-Host "Admin name"
+$env:BOOTSTRAP_ADMIN_EMAIL = Read-Host "Admin email"
+$securePassword = Read-Host "New admin password" -AsSecureString
+$env:BOOTSTRAP_ADMIN_PASSWORD = (New-Object System.Net.NetworkCredential("", $securePassword)).Password
+npm run sqlite:admin
+Remove-Item Env:BOOTSTRAP_ADMIN_NAME,Env:BOOTSTRAP_ADMIN_EMAIL,Env:BOOTSTRAP_ADMIN_PASSWORD
+```
 
 ## Publish a live service (Render)
 

@@ -14,6 +14,7 @@
     "sqlite:dev": "tsx watch src/server.ts",
     "sqlite:start": "node dist/src/server.js",
     "sqlite:migrate": "tsx src/migrate.ts",
+    "sqlite:admin": "tsx src/local-admin.ts",
     "sqlite:seed": "tsx src/seed.ts",
     "sqlite:test": "tsx --test test/api.test.ts test/bootstrap-admin.test.ts"
   },
