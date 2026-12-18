@@ -1,7 +1,7 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
   const state = { token: localStorage.getItem("crm-token"), user: null, leads: [] };
-  const theme = localStorage.getItem("crm-theme") || "dark";
+  const theme = localStorage.getItem("crm-theme") || "light";
   document.documentElement.dataset.theme = theme;
   $("#theme-toggle").addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -45,6 +45,7 @@
     $("#dashboard-date").textContent = `${weekday.toUpperCase()} · ${date.toUpperCase()}, YOUR WAY`;
   }
   setDashboardDate();
+  window.setInterval(setDashboardDate, 60 * 1000);
 
   function renderLeads(leads) {
     const filteredStage = $("#stage-filter").value;
