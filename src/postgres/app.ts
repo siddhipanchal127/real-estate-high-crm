@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { allowRoles, authenticate, roles, signToken, type Role } from "../auth";
+import { createCustomerRouter } from "./customer-routes";
+import { createStaffSupportRouter } from "./staff-support-routes";
 import { inTransaction } from "./db";
 
 const stages = [
@@ -197,6 +199,8 @@ export function createApp(pool: Pool, jwtSecret: string) {
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+  app.use("/api/customer", createCustomerRouter(pool, jwtSecret));
+  app.use("/api/staff/support", createStaffSupportRouter(pool, jwtSecret));
 
   app.post("/api/auth/login", async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
