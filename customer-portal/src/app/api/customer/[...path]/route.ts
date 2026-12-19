@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { isSameOriginRequest } from "@/lib/same-origin";
 
 const SESSION_COOKIE = "customer_session";
 const SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
@@ -154,20 +155,6 @@ function configuredApiOrigin(): string | undefined {
     return url.origin;
   } catch {
     return undefined;
-  }
-}
-
-function isSameOriginMutation(request: NextRequest): boolean {
-  const originHeader = request.headers.get("origin");
-  const hostHeader = request.headers.get("host");
-  if (!originHeader || !hostHeader || hostHeader.toLowerCase() !== request.nextUrl.host.toLowerCase()) {
-    return false;
-  }
-
-  try {
-    return new URL(originHeader).origin === request.nextUrl.origin;
-  } catch {
-    return false;
   }
 }
 
@@ -399,7 +386,7 @@ async function handleRequest(
   if (!endpoint.methods.includes(method)) {
     return jsonError(405, "Method not allowed.", endpoint.methods);
   }
-  if (method !== "GET" && !isSameOriginMutation(request)) {
+  if (method !== "GET" && !isSameOriginRequest(request)) {
     return jsonError(403, "The request origin could not be verified.");
   }
 

@@ -20,6 +20,18 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Request origin validation
+
+Mutation and logout requests must have an `Origin` matching a configured trusted
+origin. In production, the portal allows Render's `RENDER_EXTERNAL_HOSTNAME` as
+an HTTPS origin. Add any custom domains to `CUSTOMER_PORTAL_ALLOWED_ORIGINS` as a
+comma-separated list of complete origins, for example
+`https://portal.example.com,https://customers.example.com`. Non-Render production
+deployments must configure this variable with at least one origin.
+
+Local development defaults to `http://localhost:3000`. Set
+`CUSTOMER_PORTAL_ALLOWED_ORIGINS` when using a different local hostname or port.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
