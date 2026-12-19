@@ -21,9 +21,11 @@
         </a>
         <div class="workspace-label">WORKSPACE</div>
         <nav aria-label="Main navigation">
-          <a class="nav-link active" href="#leads"><span class="nav-icon">▦</span> Lead desk <span class="nav-count" id="lead-count">—</span></a>
-          <a class="nav-link" href="#metrics"><span class="nav-icon">⌁</span> Pipeline</a>
-          <a class="nav-link" id="team-nav" href="#team" hidden><span class="nav-icon">◎</span> Team</a>
+          <a class="nav-link active" href="#leads" aria-label="Lead desk" title="Lead desk"><span class="nav-icon">▦</span> Lead desk <span class="nav-count" id="lead-count">—</span></a>
+          <a class="nav-link" href="#metrics" aria-label="Pipeline" title="Pipeline"><span class="nav-icon">⌁</span> Pipeline</a>
+          <a class="nav-link" id="customers-nav" href="#customers" aria-label="Customers" title="Customers" hidden><span class="nav-icon">◇</span> Customers</a>
+          <a class="nav-link" id="bookings-nav" href="#bookings" aria-label="Bookings" title="Bookings" hidden><span class="nav-icon">▣</span> Bookings</a>
+          <a class="nav-link" id="team-nav" href="#team" aria-label="Team" title="Team" hidden><span class="nav-icon">◎</span> Team</a>
         </nav>
         <div class="sidebar-bottom">
           <div class="secure-note"><span class="status-dot"></span><span>Private workspace<small>Role-protected access</small></span></div>
@@ -104,6 +106,97 @@
                   <tbody id="team-rows"></tbody>
                 </table>
               </div>
+            </section>
+            <section class="customer-page" id="customers" hidden aria-labelledby="customers-title">
+              <div class="page-heading customer-page-heading">
+                <div>
+                  <span class="eyebrow">RELATIONSHIPS, WELL KEPT</span>
+                  <h1 id="customers-title">Your customers<em>.</em></h1>
+                  <p class="muted">A considered view of every registered customer and when they joined.</p>
+                </div>
+                <div class="customer-count" id="customer-count" aria-live="polite">—</div>
+              </div>
+              <section class="panel customer-panel" aria-label="Customer directory">
+                <div class="panel-heading customer-panel-heading">
+                  <div><h2>Customer directory</h2><p class="muted">Search by name, email or phone.</p></div>
+                  <label class="sr-only" for="customer-search">Search customers by name, email, or phone</label>
+                  <input id="customer-search" type="search" autocomplete="off" placeholder="Search customers">
+                </div>
+                <div class="customer-feedback" id="customer-loading" role="status" aria-live="polite" hidden>
+                  <span class="loading-mark" aria-hidden="true"></span> Loading customer records…
+                </div>
+                <div class="customer-feedback customer-error" id="customer-error" role="alert" hidden>
+                  <span id="customer-error-message">Customers could not be loaded.</span>
+                  <button class="button button-secondary" id="customer-retry" type="button">Try again</button>
+                </div>
+                <div class="customer-feedback" id="customer-empty" hidden>No customers have registered yet.</div>
+                <div class="customer-feedback" id="customer-no-results" hidden>No customers match this search. Try another name, email or phone.</div>
+                <div class="table-wrap customer-table-wrap" id="customer-table-wrap">
+                  <table class="customer-table">
+                    <thead><tr><th>CUSTOMER</th><th>EMAIL</th><th>PHONE</th><th>REGISTERED</th></tr></thead>
+                    <tbody id="customer-rows"></tbody>
+                  </table>
+                </div>
+                <div class="customer-pagination" id="customer-pagination">
+                  <span id="customer-page-label" aria-live="polite"></span>
+                  <div>
+                    <button class="button button-secondary" id="customer-previous" type="button" disabled>Previous</button>
+                    <button class="button button-secondary" id="customer-next" type="button" disabled>Next</button>
+                  </div>
+                </div>
+              </section>
+            </section>
+            <section class="booking-page" id="bookings" hidden aria-labelledby="bookings-title">
+              <div class="page-heading booking-page-heading">
+                <div>
+                  <span class="eyebrow">EVERY DETAIL, IN GOOD HANDS</span>
+                  <h1 id="bookings-title">Property bookings<em>.</em></h1>
+                  <p class="muted">Review customer reservations and make considered decisions.</p>
+                </div>
+                <div class="booking-count" id="booking-count" aria-live="polite">—</div>
+              </div>
+              <section class="panel booking-panel" aria-label="Property bookings">
+                <div class="panel-heading booking-panel-heading">
+                  <div><h2>Booking directory</h2><p class="muted">Search customers, properties or addresses.</p></div>
+                  <div class="booking-filters">
+                    <label class="sr-only" for="booking-search">Search customer, property, or address</label>
+                    <input id="booking-search" type="search" autocomplete="off" placeholder="Search bookings">
+                    <label class="sr-only" for="booking-status-filter">Filter bookings by status</label>
+                    <select id="booking-status-filter">
+                      <option value="">All statuses</option>
+                      <option value="pending">Pending</option>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="in_progress">In progress</option>
+                      <option value="completed">Completed</option>
+                      <option value="cancelled">Cancelled</option>
+                      <option value="rejected">Rejected</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="booking-feedback" id="booking-loading" role="status" aria-live="polite" hidden>
+                  <span class="loading-mark" aria-hidden="true"></span> Loading bookings…
+                </div>
+                <div class="booking-feedback booking-error" id="booking-error" role="alert" hidden>
+                  <span id="booking-error-message">Bookings could not be loaded.</span>
+                  <button class="button button-secondary" id="booking-retry" type="button">Try again</button>
+                </div>
+                <div class="booking-feedback" id="booking-action-error" role="alert" hidden></div>
+                <div class="booking-feedback" id="booking-empty" hidden>No property bookings are available yet.</div>
+                <div class="booking-feedback" id="booking-no-results" hidden>No bookings match these filters. Try another search or status.</div>
+                <div class="table-wrap booking-table-wrap" id="booking-table-wrap">
+                  <table class="booking-table">
+                    <thead><tr><th>CUSTOMER</th><th>PROPERTY &amp; ADDRESS</th><th>BOOKING DATE</th><th>AMOUNT</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+                    <tbody id="booking-rows"></tbody>
+                  </table>
+                </div>
+                <div class="booking-pagination" id="booking-pagination">
+                  <span id="booking-page-label" aria-live="polite"></span>
+                  <div>
+                    <button class="button button-secondary" id="booking-previous" type="button" disabled>Previous</button>
+                    <button class="button button-secondary" id="booking-next" type="button" disabled>Next</button>
+                  </div>
+                </div>
+              </section>
             </section>
           </div>
         </section>

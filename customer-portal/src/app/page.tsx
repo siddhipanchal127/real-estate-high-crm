@@ -35,7 +35,7 @@ type NavigationItem = {
   icon: LucideIcon;
 };
 
-type BookingStatus = "pending" | "confirmed" | "in_progress" | "completed" | "cancelled";
+type BookingStatus = "pending" | "confirmed" | "in_progress" | "completed" | "cancelled" | "rejected";
 
 type Booking = {
   id: string;
@@ -187,6 +187,7 @@ const BOOKING_STATUSES: BookingStatus[] = [
   "in_progress",
   "completed",
   "cancelled",
+  "rejected",
 ];
 const INVOICE_PAYMENT_STATUSES: InvoicePaymentStatus[] = [
   "pending",
@@ -616,6 +617,7 @@ function StatusBadge({ status }: { status: string }) {
     "In Progress": "bg-[#f0f3f8] text-[#5b7090]",
     Completed: "bg-[#edf6ef] text-[#3d7954]",
     Cancelled: "bg-[#f1f2f1] text-[#707a73]",
+    Rejected: "bg-[#fceeee] text-[#a84f4f]",
     Open: "bg-[#fff4e8] text-[#a56a2e]",
     Resolved: "bg-[#edf6ef] text-[#3d7954]",
     Paid: "bg-[#edf6ef] text-[#3d7954]",

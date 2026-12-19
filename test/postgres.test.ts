@@ -79,7 +79,16 @@ function customerPatch(path: string, token: string) {
   return request(app).patch(path).set("Authorization", `Bearer ${token}`);
 }
 
-async function insertBooking(customerId: string): Promise<string> {
+async function insertBooking(
+  customerId: string,
+  options: {
+    bookingDate?: string;
+    propertyName?: string;
+    propertyAddress?: string;
+    amountMinor?: number;
+    status?: "pending" | "confirmed" | "in_progress" | "completed" | "cancelled" | "rejected";
+  } = {},
+): Promise<string> {
   const bookingId = randomUUID();
   await pool.query(
     `INSERT INTO bookings (
@@ -89,12 +98,12 @@ async function insertBooking(customerId: string): Promise<string> {
     [
       bookingId,
       customerId,
-      "Test Property",
-      "10 Sample Road, Bengaluru",
-      "2025-03-18",
-      1250000,
+      options.propertyName ?? "Test Property",
+      options.propertyAddress ?? "10 Sample Road, Bengaluru",
+      options.bookingDate ?? "2025-03-18",
+      options.amountMinor ?? 1250000,
       "INR",
-      "confirmed",
+      options.status ?? "confirmed",
     ],
   );
   return bookingId;
@@ -202,6 +211,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
+  await pool.query("DELETE FROM booking_status_events");
   await pool.query("DELETE FROM support_request_events");
   await pool.query("DELETE FROM support_messages");
   await pool.query("DELETE FROM support_requests");
@@ -627,6 +637,247 @@ test("isolates customer bookings, invoices, and support requests", async () => {
   assert.equal(hiddenMessagePost.status, 404);
 });
 
+test("lists admin bookings with safe customer fields and role authorization", async () => {
+  const customer = await registerCustomer("booking-list@example.test", "Booking List Customer");
+  await insertBooking(customer.id, {
+    status: "pending",
+    propertyName: "Aster House",
+    propertyAddress: "10 Garden Road, Bengaluru",
+  });
+
+  const unauthenticated = await request(app).get("/api/admin/bookings");
+  const customerAccess = await customerGet("/api/admin/bookings", customer.token);
+  const agentAccess = await request(app)
+    .get("/api/admin/bookings")
+    .set("Authorization", `Bearer ${agentToken}`);
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(customerAccess.status, 401);
+  assert.equal(agentAccess.status, 403);
+
+  const response = await request(app)
+    .get("/api/admin/bookings")
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers["cache-control"], "private, no-store");
+  assert.equal(response.body.bookings.length, 1);
+  assert.deepEqual(Object.keys(response.body.bookings[0]).sort(), [
+    "amountMinor",
+    "bookingDate",
+    "createdAt",
+    "currency",
+    "customerEmail",
+    "customerId",
+    "customerName",
+    "customerPhone",
+    "id",
+    "propertyAddress",
+    "propertyName",
+    "status",
+    "updatedAt",
+  ]);
+  assert.equal(response.body.bookings[0].customerName, "Booking List Customer");
+  assert.equal(response.body.bookings[0].customerEmail, customer.email);
+  assert.equal("password_hash" in response.body.bookings[0], false);
+  assert.equal(response.body.bookings[0].status, "pending");
+});
+
+test("filters admin bookings by status and searches customer and property fields", async () => {
+  const customer = await registerCustomer("booking-search@example.test", "Searchable Customer");
+  await insertBooking(customer.id, {
+    status: "pending",
+    propertyName: "Willow Residence",
+    propertyAddress: "45 Quiet Garden, Pune",
+  });
+  await insertBooking(customer.id, {
+    status: "confirmed",
+    propertyName: "Harbor Apartment",
+    propertyAddress: "2 Bay Street, Pune",
+  });
+
+  const byProperty = await request(app)
+    .get("/api/admin/bookings?status=pending&search=garden")
+    .set("Authorization", `Bearer ${managerToken}`);
+  assert.equal(byProperty.status, 200);
+  assert.equal(byProperty.body.bookings.length, 1);
+  assert.equal(byProperty.body.bookings[0].propertyName, "Willow Residence");
+
+  const byCustomer = await request(app)
+    .get("/api/admin/bookings")
+    .query({ search: "booking-search@example.test" })
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(byCustomer.status, 200);
+  assert.equal(byCustomer.body.bookings.length, 2);
+
+  const invalidStatus = await request(app)
+    .get("/api/admin/bookings?status=unknown")
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(invalidStatus.status, 400);
+});
+
+test("paginates admin bookings with a stable bounded cursor", async () => {
+  const customer = await registerCustomer();
+  const ids = await Promise.all([
+    insertBooking(customer.id, { bookingDate: "2025-04-02" }),
+    insertBooking(customer.id, { bookingDate: "2025-04-02" }),
+    insertBooking(customer.id, { bookingDate: "2025-04-02" }),
+  ]);
+  const firstPage = await request(app)
+    .get("/api/admin/bookings?limit=2")
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(firstPage.status, 200);
+  assert.equal(firstPage.body.bookings.length, 2);
+  assert.equal(firstPage.body.pagination.hasMore, true);
+  assert.ok(firstPage.body.pagination.nextCursor);
+  assert.deepEqual(
+    firstPage.body.bookings.map((booking: { id: string }) => booking.id),
+    [...ids].sort().reverse().slice(0, 2),
+  );
+
+  const secondPage = await request(app)
+    .get(`/api/admin/bookings?limit=2&cursor=${encodeURIComponent(firstPage.body.pagination.nextCursor)}`)
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(secondPage.status, 200);
+  assert.equal(secondPage.body.bookings.length, 1);
+  assert.equal(secondPage.body.pagination.hasMore, false);
+  assert.equal(secondPage.body.bookings[0].id, [...ids].sort().reverse()[2]);
+
+  const invalidCursor = await request(app)
+    .get("/api/admin/bookings?cursor=not-a-valid-cursor")
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(invalidCursor.status, 400);
+});
+
+test("approves a pending booking and records its staff audit event", async () => {
+  const customer = await registerCustomer();
+  const bookingId = await insertBooking(customer.id, { status: "pending" });
+
+  const response = await request(app)
+    .patch(`/api/admin/bookings/${bookingId}/decision`)
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({ decision: "approve" });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.booking.id, bookingId);
+  assert.equal(response.body.booking.status, "confirmed");
+  assert.equal(response.body.decision, "approve");
+
+  const audit = await pool.query<{
+    customer_id: string;
+    staff_actor_id: string;
+    staff_role_at_time: string;
+    action: string;
+    from_status: string;
+    to_status: string;
+    created_at: Date;
+  }>(
+    `SELECT customer_id, staff_actor_id, staff_role_at_time, action,
+      from_status, to_status, created_at
+     FROM booking_status_events WHERE booking_id = $1`,
+    [bookingId],
+  );
+  assert.equal(audit.rows.length, 1);
+  assert.equal(audit.rows[0]!.customer_id, customer.id);
+  assert.equal(audit.rows[0]!.staff_actor_id, (await pool.query(
+    "SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1",
+  )).rows[0]!.id);
+  assert.equal(audit.rows[0]!.staff_role_at_time, "admin");
+  assert.equal(audit.rows[0]!.action, "approve");
+  assert.equal(audit.rows[0]!.from_status, "pending");
+  assert.equal(audit.rows[0]!.to_status, "confirmed");
+  assert.ok(audit.rows[0]!.created_at);
+
+  const customerBookings = await customerGet("/api/customer/bookings", customer.token);
+  assert.equal(customerBookings.status, 200);
+  assert.equal(customerBookings.body.bookings[0].status, "confirmed");
+});
+
+test("rejects a pending booking as a manager and preserves the customer status view", async () => {
+  const customer = await registerCustomer();
+  const bookingId = await insertBooking(customer.id, { status: "pending" });
+
+  const response = await request(app)
+    .patch(`/api/admin/bookings/${bookingId}/decision`)
+    .set("Authorization", `Bearer ${managerToken}`)
+    .send({ decision: "reject" });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.booking.status, "rejected");
+  assert.equal(response.body.decision, "reject");
+
+  const audit = await pool.query<{
+    staff_actor_id: string;
+    staff_role_at_time: string;
+    action: string;
+    to_status: string;
+  }>(
+    `SELECT staff_actor_id, staff_role_at_time, action, to_status
+     FROM booking_status_events WHERE booking_id = $1`,
+    [bookingId],
+  );
+  assert.equal(audit.rows.length, 1);
+  assert.equal(audit.rows[0]!.staff_actor_id, managerId);
+  assert.equal(audit.rows[0]!.staff_role_at_time, "manager");
+  assert.equal(audit.rows[0]!.action, "reject");
+  assert.equal(audit.rows[0]!.to_status, "rejected");
+
+  const customerBookings = await customerGet("/api/customer/bookings", customer.token);
+  assert.equal(customerBookings.status, 200);
+  assert.equal(customerBookings.body.bookings[0].status, "rejected");
+});
+
+test("serializes booking decisions and rejects missing, decided, and unauthorized requests", async () => {
+  const customer = await registerCustomer();
+  const bookingId = await insertBooking(customer.id, {
+    status: "pending",
+    propertyName: "Unchanged Property",
+    propertyAddress: "7 Original Avenue, Delhi",
+  });
+  const url = `/api/admin/bookings/${bookingId}/decision`;
+  const [first, second] = await Promise.all([
+    request(app).patch(url).set("Authorization", `Bearer ${adminToken}`).send({ decision: "approve" }),
+    request(app).patch(url).set("Authorization", `Bearer ${managerToken}`).send({ decision: "reject" }),
+  ]);
+  assert.deepEqual([first.status, second.status].sort(), [200, 409]);
+
+  const missing = await request(app)
+    .patch(`/api/admin/bookings/${randomUUID()}/decision`)
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({ decision: "approve" });
+  const agent = await request(app)
+    .patch(`/api/admin/bookings/${bookingId}/decision`)
+    .set("Authorization", `Bearer ${agentToken}`)
+    .send({ decision: "approve" });
+  const customerAccess = await customerPatch(url, customer.token).send({ decision: "approve" });
+  const unauthenticated = await request(app).patch(url).send({ decision: "approve" });
+  const decidedAgain = await request(app)
+    .patch(url)
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({ decision: "reject" });
+  assert.equal(missing.status, 404);
+  assert.equal(agent.status, 403);
+  assert.equal(customerAccess.status, 401);
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(decidedAgain.status, 409);
+
+  const result = await pool.query<{
+    customer_id: string;
+    property_name: string;
+    property_address: string;
+    status: string;
+  }>(
+    `SELECT customer_id, property_name, property_address, status
+     FROM bookings WHERE id = $1`,
+    [bookingId],
+  );
+  assert.equal(result.rows[0]!.customer_id, customer.id);
+  assert.equal(result.rows[0]!.property_name, "Unchanged Property");
+  assert.equal(result.rows[0]!.property_address, "7 Original Avenue, Delhi");
+  assert.ok(["confirmed", "rejected"].includes(result.rows[0]!.status));
+  const auditCount = await pool.query<{ count: string }>(
+    "SELECT COUNT(*) AS count FROM booking_status_events WHERE booking_id = $1",
+    [bookingId],
+  );
+  assert.equal(auditCount.rows[0]!.count, "1");
+});
+
 test("creates support requests and messages while customers cannot set status", async () => {
   const customer = await registerCustomer();
   const created = await customerPost("/api/customer/support", customer.token)
@@ -788,6 +1039,91 @@ test("restricts staff support inbox to admin and manager and audits updates", as
     && row.staff_role_at_time === "manager"
     && row.message === "A manager resolved this request.",
   ));
+});
+
+test("admin customer directory enforces staff roles and returns only safe fields", async () => {
+  const customer = await registerCustomer(
+    "directory-customer@example.test",
+    "Amara Kapoor",
+  );
+  await pool.query("UPDATE customers SET phone = $2 WHERE id = $1", [customer.id, "+91 77777 88888"]);
+
+  const unauthenticated = await request(app).get("/api/admin/customers");
+  const agent = await customerGet("/api/admin/customers", agentToken);
+  const admin = await customerGet("/api/admin/customers", adminToken);
+  const manager = await customerGet("/api/admin/customers", managerToken);
+
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(agent.status, 403);
+  assert.equal(admin.status, 200);
+  assert.equal(manager.status, 200);
+
+  const result = admin.body.customers.find(
+    (entry: { id: string }) => entry.id === customer.id,
+  );
+  assert.deepEqual(Object.keys(result).sort(), ["createdAt", "email", "fullName", "id", "phone"]);
+  assert.equal(result.fullName, "Amara Kapoor");
+  assert.equal(result.email, customer.email);
+  assert.equal(result.phone, "+91 77777 88888");
+  assert.equal(Number.isNaN(Date.parse(result.createdAt)), false);
+  assert.equal(JSON.stringify(result).includes("password"), false);
+  assert.equal(JSON.stringify(result).includes("normalized_email"), false);
+  assert.equal(admin.headers["cache-control"], "private, no-store");
+});
+
+test("admin customer directory searches name, email, and phone", async () => {
+  const customer = await registerCustomer(
+    "violet.search@example.test",
+    "Violet Caruso",
+  );
+  await pool.query("UPDATE customers SET phone = $2 WHERE id = $1", [customer.id, "+91 77777 12345"]);
+  await registerCustomer("another-customer@example.test", "Other Customer");
+
+  for (const search of ["violet caruso", "search@example", "77777 12345"]) {
+    const response = await customerGet(
+      `/api/admin/customers?search=${encodeURIComponent(search)}`,
+      managerToken,
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.customers.map((entry: { id: string }) => entry.id),
+      [customer.id],
+    );
+  }
+});
+
+test("admin customer directory paginates without gaps for matching timestamps", async () => {
+  const customers = await Promise.all([
+    registerCustomer("cursor-a@example.test", "Cursor A"),
+    registerCustomer("cursor-b@example.test", "Cursor B"),
+    registerCustomer("cursor-c@example.test", "Cursor C"),
+  ]);
+  const timestamp = "2024-04-05T06:07:08.123456Z";
+  await pool.query("UPDATE customers SET created_at = $1::timestamptz", [timestamp]);
+
+  const firstPage = await customerGet("/api/admin/customers?limit=2", adminToken);
+  assert.equal(firstPage.status, 200);
+  assert.equal(firstPage.body.customers.length, 2);
+  assert.equal(firstPage.body.pagination.hasMore, true);
+  assert.equal(typeof firstPage.body.pagination.nextCursor, "string");
+  const secondPage = await customerGet(
+    `/api/admin/customers?limit=2&cursor=${encodeURIComponent(firstPage.body.pagination.nextCursor)}`,
+    adminToken,
+  );
+  assert.equal(secondPage.status, 200, JSON.stringify(secondPage.body));
+  assert.equal(secondPage.body.customers.length, 1);
+  assert.equal(secondPage.body.pagination.hasMore, false);
+  assert.equal(secondPage.body.pagination.nextCursor, null);
+
+  const actualIds = [...firstPage.body.customers, ...secondPage.body.customers]
+    .map((entry: { id: string }) => entry.id);
+  const expectedIds = customers.map((customer) => customer.id).sort().reverse();
+  assert.deepEqual(actualIds, expectedIds);
+
+  const invalidLimit = await customerGet("/api/admin/customers?limit=101", adminToken);
+  const invalidCursor = await customerGet("/api/admin/customers?cursor=not-a-cursor", adminToken);
+  assert.equal(invalidLimit.status, 400);
+  assert.equal(invalidCursor.status, 400);
 });
 
 test("returns 404 when an invoice has no stored PDF", async () => {
