@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
@@ -10,13 +9,11 @@ import {
   registerCustomer,
 } from "./customer-auth";
 import { inTransaction } from "./db";
+import { hasValidPdfContent } from "./invoice-documents";
 
 const requestIdSchema = z.string().uuid();
 const supportCategorySchema = z.enum(["booking", "payment", "property", "other"]);
 const supportStatusSchema = z.enum(["open", "in_progress", "resolved"]);
-const PDF_MAX_BYTES = 25 * 1024 * 1024;
-const PDF_HEADER = Buffer.from("%PDF-", "ascii");
-const PDF_EOF = Buffer.from("%%EOF", "ascii");
 
 const profilePatchSchema = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
@@ -88,16 +85,6 @@ function parseRequestId(res: Response, value: string): string | undefined {
     return undefined;
   }
   return parsed.data;
-}
-
-function hasValidPdfContent(bytes: unknown, expectedSha256: string): bytes is Buffer {
-  if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > PDF_MAX_BYTES) return false;
-
-  const header = bytes.subarray(0, Math.min(bytes.length, 1024));
-  const footer = bytes.subarray(Math.max(0, bytes.length - 1024));
-  if (!header.includes(PDF_HEADER) || !footer.includes(PDF_EOF)) return false;
-
-  return createHash("sha256").update(bytes).digest("hex") === expectedSha256;
 }
 
 function ensureCustomerId(req: Request, res: Response): string | undefined {

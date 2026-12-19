@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -120,6 +120,53 @@ async function insertInvoice(customerId: string, bookingId: string): Promise<str
     ],
   );
   return invoiceId;
+}
+
+function makeMinimalPdf(label = "test"): Buffer {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>",
+  ];
+  let content = `%PDF-1.4\n% ${label}\n`;
+  const offsets: number[] = [];
+
+  for (const [index, object] of objects.entries()) {
+    offsets.push(Buffer.byteLength(content, "ascii"));
+    content += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+
+  const xrefOffset = Buffer.byteLength(content, "ascii");
+  content += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) {
+    content += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  content += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`;
+  content += `startxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(content, "ascii");
+}
+
+function uploadInvoicePdf(
+  invoiceId: string,
+  token: string,
+  pdf: Buffer,
+  contentType = "application/pdf",
+) {
+  return request(app)
+    .post(`/api/staff/invoices/${invoiceId}/document`)
+    .set("Authorization", `Bearer ${token}`)
+    .set("Content-Type", contentType)
+    .send(pdf);
+}
+
+async function createCustomerInvoice(): Promise<{
+  customer: TestCustomer;
+  invoiceId: string;
+}> {
+  const customer = await registerCustomer();
+  const bookingId = await insertBooking(customer.id);
+  const invoiceId = await insertInvoice(customer.id, bookingId);
+  return { customer, invoiceId };
 }
 
 before(async () => {
@@ -760,4 +807,155 @@ test("returns 404 when an invoice has no stored PDF", async () => {
   );
   assert.equal(download.status, 404);
   assert.deepEqual(download.body, { error: "Invoice document not found" });
+});
+
+test("uploads valid invoice PDFs for admins and managers with derived ownership", async () => {
+  const first = await createCustomerInvoice();
+  const second = await createCustomerInvoice();
+  const firstPdf = makeMinimalPdf("admin-upload");
+  const secondPdf = makeMinimalPdf("manager-upload");
+
+  const agentUpload = await uploadInvoicePdf(first.invoiceId, agentToken, firstPdf);
+  const customerUpload = await uploadInvoicePdf(
+    first.invoiceId,
+    first.customer.token,
+    firstPdf,
+  );
+  assert.equal(agentUpload.status, 403);
+  assert.equal(customerUpload.status, 401);
+
+  const adminUpload = await uploadInvoicePdf(first.invoiceId, adminToken, firstPdf);
+  const managerUpload = await uploadInvoicePdf(second.invoiceId, managerToken, secondPdf);
+  assert.equal(adminUpload.status, 201);
+  assert.deepEqual(adminUpload.body, { invoiceId: first.invoiceId, uploaded: true });
+  assert.equal(managerUpload.status, 201);
+
+  const stored = await pool.query<{
+    customer_id: string;
+    pdf_bytes: Buffer;
+    sha256: string;
+    uploaded_by_staff_id: string;
+  }>(
+    `SELECT customer_id, pdf_bytes, sha256, uploaded_by_staff_id
+     FROM invoice_documents
+     WHERE invoice_id = $1`,
+    [first.invoiceId],
+  );
+  assert.equal(stored.rows.length, 1);
+  assert.equal(stored.rows[0]!.customer_id, first.customer.id);
+  assert.deepEqual(stored.rows[0]!.pdf_bytes, firstPdf);
+  assert.equal(
+    stored.rows[0]!.sha256,
+    createHash("sha256").update(firstPdf).digest("hex"),
+  );
+
+  const managerDocument = await pool.query<{
+    customer_id: string;
+    uploaded_by_staff_id: string;
+  }>(
+    `SELECT customer_id, uploaded_by_staff_id
+     FROM invoice_documents
+     WHERE invoice_id = $1`,
+    [second.invoiceId],
+  );
+  assert.equal(managerDocument.rows[0]!.customer_id, second.customer.id);
+  const managerUser = await pool.query<{ id: string }>(
+    "SELECT id FROM users WHERE role = 'manager' LIMIT 1",
+  );
+  assert.equal(managerDocument.rows[0]!.uploaded_by_staff_id, managerUser.rows[0]!.id);
+});
+
+test("rejects invalid invoice PDFs, unsupported MIME types, and missing invoices", async () => {
+  const { invoiceId } = await createCustomerInvoice();
+  const validPdf = makeMinimalPdf();
+
+  const unsupportedMime = await uploadInvoicePdf(
+    invoiceId,
+    adminToken,
+    validPdf,
+    "application/octet-stream",
+  );
+  assert.equal(unsupportedMime.status, 415);
+
+  const invalidSignature = await uploadInvoicePdf(
+    invoiceId,
+    adminToken,
+    Buffer.from("not a PDF %%EOF", "ascii"),
+  );
+  assert.equal(invalidSignature.status, 400);
+
+  const invalidFooter = await uploadInvoicePdf(
+    invoiceId,
+    adminToken,
+    Buffer.from("%PDF-1.4\nnot a complete PDF", "ascii"),
+  );
+  assert.equal(invalidFooter.status, 400);
+
+  const missingInvoice = await uploadInvoicePdf(randomUUID(), adminToken, validPdf);
+  assert.equal(missingInvoice.status, 404);
+
+  const count = await pool.query<{ count: string }>(
+    "SELECT COUNT(*) AS count FROM invoice_documents",
+  );
+  assert.equal(count.rows[0]!.count, "0");
+});
+
+test("rejects invoice PDF uploads larger than 25 MiB", async () => {
+  const { invoiceId } = await createCustomerInvoice();
+  const oversizedPdf = Buffer.alloc(25 * 1024 * 1024 + 1, 0x41);
+
+  const response = await uploadInvoicePdf(invoiceId, adminToken, oversizedPdf);
+  assert.equal(response.status, 413);
+});
+
+test("rejects duplicate invoice PDF uploads without replacing the stored document", async () => {
+  const { invoiceId, customer } = await createCustomerInvoice();
+  const originalPdf = makeMinimalPdf("original");
+  const replacementPdf = makeMinimalPdf("replacement");
+
+  const originalUpload = await uploadInvoicePdf(invoiceId, adminToken, originalPdf);
+  const duplicateUpload = await uploadInvoicePdf(invoiceId, managerToken, replacementPdf);
+  assert.equal(originalUpload.status, 201);
+  assert.equal(duplicateUpload.status, 409);
+
+  const stored = await pool.query<{ customer_id: string; pdf_bytes: Buffer }>(
+    "SELECT customer_id, pdf_bytes FROM invoice_documents WHERE invoice_id = $1",
+    [invoiceId],
+  );
+  assert.equal(stored.rows.length, 1);
+  assert.equal(stored.rows[0]!.customer_id, customer.id);
+  assert.deepEqual(stored.rows[0]!.pdf_bytes, originalPdf);
+});
+
+test("downloads an uploaded PDF only for its owning customer", async () => {
+  const owner = await createCustomerInvoice();
+  const otherCustomer = await registerCustomer();
+  const pdf = makeMinimalPdf("download");
+  const upload = await uploadInvoicePdf(owner.invoiceId, adminToken, pdf);
+  assert.equal(upload.status, 201);
+
+  const ownerDownload = await customerGet(
+    `/api/customer/invoices/${owner.invoiceId}/download`,
+    owner.customer.token,
+  )
+    .buffer(true)
+    .parse((response, callback) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      response.on("end", () => callback(null, Buffer.concat(chunks)));
+    });
+  assert.equal(ownerDownload.status, 200);
+  assert.equal(ownerDownload.headers["content-type"], "application/pdf");
+  assert.match(
+    ownerDownload.headers["content-disposition"],
+    new RegExp(`attachment; filename="invoice-${owner.invoiceId}\\.pdf"`),
+  );
+  assert.deepEqual(ownerDownload.body, pdf);
+
+  const otherCustomerDownload = await customerGet(
+    `/api/customer/invoices/${owner.invoiceId}/download`,
+    otherCustomer.token,
+  );
+  assert.equal(otherCustomerDownload.status, 404);
+  assert.deepEqual(otherCustomerDownload.body, { error: "Invoice document not found" });
 });

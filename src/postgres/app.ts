@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { allowRoles, authenticate, roles, signToken, type Role } from "../auth";
 import { createCustomerRouter } from "./customer-routes";
+import { createStaffInvoiceRouter } from "./staff-invoice-routes";
 import { createStaffSupportRouter } from "./staff-support-routes";
 import { inTransaction } from "./db";
 
@@ -200,6 +201,7 @@ export function createApp(pool: Pool, jwtSecret: string) {
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.use("/api/customer", createCustomerRouter(pool, jwtSecret));
+  app.use("/api/staff/invoices", createStaffInvoiceRouter(pool, jwtSecret));
   app.use("/api/staff/support", createStaffSupportRouter(pool, jwtSecret));
 
   app.post("/api/auth/login", async (req, res) => {
