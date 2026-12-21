@@ -12,8 +12,21 @@ import { inTransaction } from "./db";
 import { hasValidPdfContent } from "./invoice-documents";
 
 const requestIdSchema = z.string().uuid();
+const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}, "Must be a valid calendar date");
 const supportCategorySchema = z.enum(["booking", "payment", "property", "other"]);
 const supportStatusSchema = z.enum(["open", "in_progress", "resolved"]);
+
+const propertyAvailabilityQuerySchema = z.object({
+  bookingDate: dateOnlySchema.optional(),
+}).strict();
+
+const bookingCreateSchema = z.object({
+  propertyId: requestIdSchema,
+  bookingDate: dateOnlySchema,
+}).strict();
 
 const profilePatchSchema = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
@@ -59,6 +72,41 @@ type InvoiceDocumentRow = QueryResultRow & {
   sha256: string;
 };
 
+type PublicPropertyRow = QueryResultRow & {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  imageUrl: string;
+  address: string;
+  priceMinor: string;
+  currency: string;
+  isDemo: boolean;
+  isAvailable: boolean;
+};
+
+type BookingPropertyRow = QueryResultRow & {
+  id: string;
+  name: string;
+  address: string;
+  priceMinor: string;
+  currency: string;
+  isAvailable: boolean;
+};
+
+type CreatedBookingRow = QueryResultRow & {
+  id: string;
+  propertyId: string;
+  propertyName: string;
+  propertyAddress: string;
+  bookingDate: string;
+  amountMinor: string;
+  currency: string;
+  status: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 function validationError(res: Response, error: z.ZodError): void {
   res.status(400).json({
     error: "Validation failed",
@@ -96,6 +144,34 @@ function ensureCustomerId(req: Request, res: Response): string | undefined {
   return customerId;
 }
 
+function currentUtcDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function parseAvailabilityDate(res: Response, query: unknown): string | undefined {
+  const parsed = propertyAvailabilityQuerySchema.safeParse(query);
+  if (!parsed.success) {
+    validationError(res, parsed.error);
+    return undefined;
+  }
+
+  const bookingDate = parsed.data.bookingDate ?? currentUtcDate();
+  if (bookingDate < currentUtcDate()) {
+    res.status(400).json({ error: "Booking date cannot be in the past" });
+    return undefined;
+  }
+  return bookingDate;
+}
+
+function isActiveBookingConflict(error: unknown): boolean {
+  return typeof error === "object"
+    && error !== null
+    && "code" in error
+    && error.code === "23505"
+    && "constraint" in error
+    && error.constraint === "bookings_property_date_active_uidx";
+}
+
 export function createCustomerRouter(pool: Pool, jwtSecret: string) {
   const router = express.Router();
 
@@ -115,6 +191,63 @@ export function createCustomerRouter(pool: Pool, jwtSecret: string) {
     } catch (error) {
       if (!customerAuthError(res, error)) next(error);
     }
+  });
+
+  router.get("/properties", async (req, res) => {
+    const bookingDate = parseAvailabilityDate(res, req.query);
+    if (!bookingDate) return;
+
+    res.set("Cache-Control", "no-store");
+    const result = await pool.query<PublicPropertyRow>(
+      `SELECT p.id, p.slug, p.name, p.description, p.image_path AS "imageUrl",
+        p.address, p.price_minor::text AS "priceMinor", p.currency,
+        p.is_demo AS "isDemo",
+        (p.is_available AND NOT EXISTS (
+          SELECT 1
+          FROM bookings b
+          WHERE b.property_id = p.id
+            AND b.booking_date = $1::date
+            AND b.status NOT IN ('cancelled', 'rejected')
+        )) AS "isAvailable"
+       FROM properties p
+       WHERE p.is_published = TRUE
+         AND ($2::boolean = FALSE OR p.is_demo = FALSE)
+       ORDER BY p.name, p.id`,
+      [bookingDate, process.env.NODE_ENV === "production"],
+    );
+    res.json({ properties: result.rows, bookingDate });
+  });
+
+  router.get("/properties/:propertyId", async (req, res) => {
+    const propertyId = parseRequestId(res, req.params.propertyId);
+    if (!propertyId) return;
+    const bookingDate = parseAvailabilityDate(res, req.query);
+    if (!bookingDate) return;
+
+    res.set("Cache-Control", "no-store");
+    const result = await pool.query<PublicPropertyRow>(
+      `SELECT p.id, p.slug, p.name, p.description, p.image_path AS "imageUrl",
+        p.address, p.price_minor::text AS "priceMinor", p.currency,
+        p.is_demo AS "isDemo",
+        (p.is_available AND NOT EXISTS (
+          SELECT 1
+          FROM bookings b
+          WHERE b.property_id = p.id
+            AND b.booking_date = $1::date
+            AND b.status NOT IN ('cancelled', 'rejected')
+        )) AS "isAvailable"
+       FROM properties p
+       WHERE p.id = $2
+         AND p.is_published = TRUE
+         AND ($3::boolean = FALSE OR p.is_demo = FALSE)`,
+      [bookingDate, propertyId, process.env.NODE_ENV === "production"],
+    );
+    const property = result.rows[0];
+    if (!property) {
+      res.status(404).json({ error: "Property not found" });
+      return;
+    }
+    res.json({ property, bookingDate });
   });
 
   router.use(authenticateCustomer(jwtSecret));
@@ -188,6 +321,85 @@ export function createCustomerRouter(pool: Pool, jwtSecret: string) {
       [customerId],
     );
     res.json({ bookings: result.rows });
+  });
+
+  router.post("/bookings", async (req, res, next) => {
+    const customerId = ensureCustomerId(req, res);
+    if (!customerId) return;
+
+    const parsed = bookingCreateSchema.safeParse(req.body);
+    if (!parsed.success) return validationError(res, parsed.error);
+    if (parsed.data.bookingDate < currentUtcDate()) {
+      res.status(400).json({ error: "Booking date cannot be in the past" });
+      return;
+    }
+
+    try {
+      const result = await inTransaction(pool, async (client) => {
+        const propertyResult = await client.query<BookingPropertyRow>(
+          `SELECT id, name, address, price_minor::text AS "priceMinor",
+            currency, is_available AS "isAvailable"
+           FROM properties
+           WHERE id = $1
+             AND is_published = TRUE
+             AND ($2::boolean = FALSE OR is_demo = FALSE)
+           FOR UPDATE`,
+          [parsed.data.propertyId, process.env.NODE_ENV === "production"],
+        );
+        const property = propertyResult.rows[0];
+        if (!property) return { kind: "not_found" as const };
+        if (!property.isAvailable) return { kind: "unavailable" as const };
+
+        const conflict = await client.query(
+          `SELECT 1
+           FROM bookings
+           WHERE property_id = $1
+             AND booking_date = $2::date
+             AND status NOT IN ('cancelled', 'rejected')
+           LIMIT 1`,
+          [property.id, parsed.data.bookingDate],
+        );
+        if (conflict.rowCount) return { kind: "conflict" as const };
+
+        const bookingResult = await client.query<CreatedBookingRow>(
+          `INSERT INTO bookings (
+            id, customer_id, property_id, property_name, property_address,
+            booking_date, amount_minor, currency, status
+          ) VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, 'pending')
+          RETURNING id, property_id AS "propertyId",
+            property_name AS "propertyName", property_address AS "propertyAddress",
+            booking_date::text AS "bookingDate", amount_minor::text AS "amountMinor",
+            currency, status, created_at AS "createdAt", updated_at AS "updatedAt"`,
+          [
+            randomUUID(),
+            customerId,
+            property.id,
+            property.name,
+            property.address,
+            parsed.data.bookingDate,
+            property.priceMinor,
+            property.currency,
+          ],
+        );
+        return { kind: "created" as const, booking: bookingResult.rows[0] };
+      });
+
+      if (result.kind === "not_found") {
+        res.status(404).json({ error: "Property not found" });
+      } else if (result.kind === "unavailable") {
+        res.status(409).json({ error: "Property is not currently available" });
+      } else if (result.kind === "conflict") {
+        res.status(409).json({ error: "Property is already booked for this date" });
+      } else {
+        res.status(201).json({ booking: result.booking });
+      }
+    } catch (error) {
+      if (isActiveBookingConflict(error)) {
+        res.status(409).json({ error: "Property is already booked for this date" });
+        return;
+      }
+      next(error);
+    }
   });
 
   router.get("/invoices", async (req, res) => {

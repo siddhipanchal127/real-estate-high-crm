@@ -1,9 +1,11 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   ArrowDownRight,
+  ArrowLeft,
   ArrowUpRight,
   Bell,
   Building2,
@@ -28,7 +30,13 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-type DashboardPage = "Overview" | "My Bookings" | "Invoices" | "Support" | "My Profile";
+type DashboardPage =
+  | "Overview"
+  | "Browse Properties"
+  | "My Bookings"
+  | "Invoices"
+  | "Support"
+  | "My Profile";
 
 type NavigationItem = {
   label: DashboardPage;
@@ -50,6 +58,34 @@ type Booking = {
 };
 
 type BookingLoadStatus = "idle" | "loading" | "loaded" | "error";
+
+type PropertyListing = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  imageUrl: string;
+  address: string;
+  priceMinor: string;
+  currency: string;
+  isDemo: boolean;
+  isAvailable: boolean;
+};
+
+type PropertyCatalogData = {
+  bookingDate: string;
+  properties: PropertyListing[];
+  status: "loading" | "loaded" | "error";
+  error: string;
+};
+
+type PropertyDetailData = {
+  propertyId: string;
+  bookingDate: string;
+  property: PropertyListing | null;
+  status: "loading" | "loaded" | "error";
+  error: string;
+};
 
 type InvoicePaymentStatus = "pending" | "paid" | "overdue" | "void";
 
@@ -168,6 +204,7 @@ type AuthFormValues = {
 
 const navigation: NavigationItem[] = [
   { label: "Overview", icon: LayoutDashboard },
+  { label: "Browse Properties", icon: Building2 },
   { label: "My Bookings", icon: Building2 },
   { label: "Invoices", icon: FileText },
   { label: "Support", icon: Headset },
@@ -397,6 +434,90 @@ function bookingsFromResponse(value: unknown): Booking[] | undefined {
     });
   }
   return bookings;
+}
+
+function propertyFromUnknown(value: unknown): PropertyListing | undefined {
+  if (!isRecord(value)) return undefined;
+  const {
+    id,
+    slug,
+    name,
+    description,
+    imageUrl,
+    address,
+    priceMinor,
+    currency,
+    isDemo,
+    isAvailable,
+  } = value;
+  if (
+    typeof id !== "string" ||
+    !SUPPORT_ID_PATTERN.test(id) ||
+    typeof slug !== "string" ||
+    typeof name !== "string" ||
+    typeof description !== "string" ||
+    typeof imageUrl !== "string" ||
+    !/^\/properties\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(imageUrl) ||
+    typeof address !== "string" ||
+    typeof priceMinor !== "string" ||
+    !/^\d+$/.test(priceMinor) ||
+    typeof currency !== "string" ||
+    !/^[A-Z]{3}$/.test(currency) ||
+    typeof isDemo !== "boolean" ||
+    typeof isAvailable !== "boolean"
+  ) {
+    return undefined;
+  }
+  return {
+    id,
+    slug,
+    name,
+    description,
+    imageUrl,
+    address,
+    priceMinor,
+    currency,
+    isDemo,
+    isAvailable,
+  };
+}
+
+function propertiesFromResponse(value: unknown): {
+  bookingDate: string;
+  properties: PropertyListing[];
+} | undefined {
+  if (!isRecord(value) || typeof value.bookingDate !== "string" || !Array.isArray(value.properties)) {
+    return undefined;
+  }
+  const properties: PropertyListing[] = [];
+  for (const item of value.properties) {
+    const property = propertyFromUnknown(item);
+    if (!property) return undefined;
+    properties.push(property);
+  }
+  return { bookingDate: value.bookingDate, properties };
+}
+
+function propertyDetailFromResponse(value: unknown): {
+  bookingDate: string;
+  property: PropertyListing;
+} | undefined {
+  if (!isRecord(value) || typeof value.bookingDate !== "string") return undefined;
+  const property = propertyFromUnknown(value.property);
+  return property ? { bookingDate: value.bookingDate, property } : undefined;
+}
+
+function bookingCreationMatches(
+  value: unknown,
+  propertyId: string,
+  bookingDate: string,
+): boolean {
+  if (!isRecord(value) || !isRecord(value.booking)) return false;
+  return typeof value.booking.id === "string" &&
+    SUPPORT_ID_PATTERN.test(value.booking.id) &&
+    value.booking.propertyId === propertyId &&
+    value.booking.bookingDate === bookingDate &&
+    value.booking.status === "pending";
 }
 
 function invoicesFromResponse(value: unknown): Invoice[] | undefined {
@@ -637,8 +758,98 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
+function PropertyImage({ property }: { property: PropertyListing }) {
+  const [unavailableImageUrl, setUnavailableImageUrl] = useState<string | null>(null);
+
+  if (unavailableImageUrl === property.imageUrl) {
+    return (
+      <div
+        role="img"
+        aria-label={`${property.name} image unavailable`}
+        className="grid h-full min-h-44 w-full place-items-center bg-gradient-to-br from-[#dfe8df] via-[#edf1ea] to-[#e9e3d6] text-[#526c57] dark:from-[#26392f] dark:via-[#26342d] dark:to-[#39362c] dark:text-[#c0d0bd]"
+      >
+        <div className="flex flex-col items-center gap-2">
+          <Building2 aria-hidden="true" size={32} strokeWidth={1.4} />
+          <span className="text-[10px] font-medium uppercase tracking-[0.14em]">
+            Image coming soon
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Image
+      src={property.imageUrl}
+      alt={property.name}
+      fill
+      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+      className="object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+      onError={() => setUnavailableImageUrl(property.imageUrl)}
+    />
+  );
+}
+
+function PropertyCard({
+  property,
+  onView,
+}: {
+  property: PropertyListing;
+  onView: () => void;
+}) {
+  return (
+    <article className="overflow-hidden rounded-2xl border border-[#e5e9e3] bg-white shadow-[0_8px_24px_rgba(27,39,33,0.045)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(27,39,33,0.09)] dark:border-[#2b3a31] dark:bg-[#19261f]">
+      <div className="group relative aspect-[16/10] overflow-hidden bg-[#e8ede7] dark:bg-[#24332a]">
+        <PropertyImage property={property} />
+        {property.isDemo && (
+          <span className="absolute left-3 top-3 rounded-full border border-white/50 bg-[#14251f]/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-white">
+            Demo listing
+          </span>
+        )}
+        <span
+          className={`absolute right-3 top-3 rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+            property.isAvailable
+              ? "bg-[#f3f8f2] text-[#356343]"
+              : "bg-[#fff3f1] text-[#9a4c46]"
+          }`}
+        >
+          {property.isAvailable ? "Available" : "Unavailable"}
+        </span>
+      </div>
+      <div className="p-5">
+        <h3 className="line-clamp-1 text-[16px] font-semibold tracking-[-0.025em] text-[#233128] dark:text-[#edf2ed]">
+          {property.name}
+        </h3>
+        <p className="mt-2 flex min-h-10 items-start gap-1.5 text-xs leading-5 text-[#657169] dark:text-[#b7c3ba]">
+          <MapPin aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-[#647b67] dark:text-[#b7caa9]" />
+          <span>{property.address}</span>
+        </p>
+        <div className="mt-4 flex items-end justify-between gap-3 border-t border-[#edf0ed] pt-4 dark:border-[#2c3b32]">
+          <div>
+            <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#87918b] dark:text-[#aebbb1]">
+              Listed price
+            </p>
+            <p className="mt-1 text-[17px] font-semibold tracking-[-0.02em] text-[#243129] dark:text-[#f3f5f2]">
+              {formatBookingAmount(property.priceMinor, property.currency)}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onView}
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#dfe5df] px-3 text-xs font-semibold text-[#334c39] transition-colors hover:border-[#93aa94] hover:bg-[#f5f8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] focus-visible:ring-offset-2 dark:border-[#43554a] dark:text-[#d4e2d4] dark:hover:bg-[#223229] dark:focus-visible:ring-offset-[#19261f]"
+          >
+            View details
+            <ChevronRight aria-hidden="true" size={14} />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
 export default function Home() {
   const [selectedPage, setSelectedPage] = useState<DashboardPage>("Overview");
+  const [publicBrowsing, setPublicBrowsing] = useState(false);
   const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
   const [customer, setCustomer] = useState<AuthenticatedCustomer | null>(null);
   const [bookingData, setBookingData] = useState<{
@@ -648,6 +859,23 @@ export default function Home() {
     error: string;
   } | null>(null);
   const [bookingRetry, setBookingRetry] = useState(0);
+  const [selectedBookingDate, setSelectedBookingDate] = useState(
+    () => new Date().toISOString().slice(0, 10),
+  );
+  const [propertyData, setPropertyData] = useState<PropertyCatalogData>({
+    bookingDate: "",
+    properties: [],
+    status: "loading",
+    error: "",
+  });
+  const [propertyRetry, setPropertyRetry] = useState(0);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
+  const [propertyDetailData, setPropertyDetailData] = useState<PropertyDetailData | null>(null);
+  const [propertyDetailRetry, setPropertyDetailRetry] = useState(0);
+  const [propertyBookingSubmitting, setPropertyBookingSubmitting] = useState(false);
+  const propertyBookingInFlight = useRef(false);
+  const [propertyBookingError, setPropertyBookingError] = useState("");
+  const [propertyBookingSuccess, setPropertyBookingSuccess] = useState("");
   const [invoiceData, setInvoiceData] = useState<InvoiceData | null>(null);
   const [invoiceRetry, setInvoiceRetry] = useState(0);
   const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<string | null>(null);
@@ -771,6 +999,153 @@ export default function Home() {
     void checkCustomerSession();
     return () => controller.abort();
   }, [authCheckAttempt]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setPropertyData({
+      bookingDate: selectedBookingDate,
+      properties: [],
+      status: "loading",
+      error: "",
+    });
+
+    async function loadProperties() {
+      try {
+        const response = await fetch(
+          `/api/customer/properties?bookingDate=${encodeURIComponent(selectedBookingDate)}`,
+          {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          },
+        );
+        if (controller.signal.aborted) return;
+        const payload: unknown = await response.json().catch(() => undefined);
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setPropertyData({
+            bookingDate: selectedBookingDate,
+            properties: [],
+            status: "error",
+            error: authErrorMessage(payload, response.status),
+          });
+          return;
+        }
+
+        const catalog = propertiesFromResponse(payload);
+        if (!catalog || catalog.bookingDate !== selectedBookingDate) {
+          setPropertyData({
+            bookingDate: selectedBookingDate,
+            properties: [],
+            status: "error",
+            error: "Property service returned invalid listing data.",
+          });
+          return;
+        }
+        setPropertyData({
+          bookingDate: catalog.bookingDate,
+          properties: catalog.properties,
+          status: "loaded",
+          error: "",
+        });
+      } catch {
+        if (controller.signal.aborted) return;
+        setPropertyData({
+          bookingDate: selectedBookingDate,
+          properties: [],
+          status: "error",
+          error: "We couldn't load properties. Check your connection and try again.",
+        });
+      }
+    }
+
+    void loadProperties();
+    return () => controller.abort();
+  }, [propertyRetry, selectedBookingDate]);
+
+  useEffect(() => {
+    const propertyId: string | null = selectedPropertyId;
+    if (propertyId === null) {
+      setPropertyDetailData(null);
+      return;
+    }
+    const resolvedPropertyId: string = propertyId;
+
+    const controller = new AbortController();
+    setPropertyDetailData({
+      propertyId: resolvedPropertyId,
+      bookingDate: selectedBookingDate,
+      property: null,
+      status: "loading",
+      error: "",
+    });
+
+    async function loadPropertyDetail() {
+      try {
+        const response = await fetch(
+          `/api/customer/properties/${encodeURIComponent(resolvedPropertyId)}?bookingDate=${encodeURIComponent(selectedBookingDate)}`,
+          {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: controller.signal,
+          },
+        );
+        if (controller.signal.aborted) return;
+        const payload: unknown = await response.json().catch(() => undefined);
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setPropertyDetailData({
+            propertyId: resolvedPropertyId,
+            bookingDate: selectedBookingDate,
+            property: null,
+            status: "error",
+            error:
+              response.status === 404
+                ? "This property is no longer available."
+                : authErrorMessage(payload, response.status),
+          });
+          return;
+        }
+
+        const detail = propertyDetailFromResponse(payload);
+        if (
+          !detail ||
+          detail.bookingDate !== selectedBookingDate ||
+          detail.property.id !== resolvedPropertyId
+        ) {
+          setPropertyDetailData({
+            propertyId: resolvedPropertyId,
+            bookingDate: selectedBookingDate,
+            property: null,
+            status: "error",
+            error: "Property service returned invalid detail data.",
+          });
+          return;
+        }
+        setPropertyDetailData({
+          propertyId: resolvedPropertyId,
+          bookingDate: detail.bookingDate,
+          property: detail.property,
+          status: "loaded",
+          error: "",
+        });
+      } catch {
+        if (controller.signal.aborted) return;
+        setPropertyDetailData({
+          propertyId: resolvedPropertyId,
+          bookingDate: selectedBookingDate,
+          property: null,
+          status: "error",
+          error: "We couldn't load this property. Check your connection and try again.",
+        });
+      }
+    }
+
+    void loadPropertyDetail();
+    return () => controller.abort();
+  }, [propertyDetailRetry, selectedBookingDate, selectedPropertyId]);
 
   useEffect(() => {
     const customerId = authenticatedCustomerId ?? "";
@@ -1052,6 +1427,20 @@ export default function Home() {
     : currentBookingData?.status ?? "loading";
   const bookingError =
     currentBookingData?.status === "error" ? currentBookingData.error : "";
+  const propertyCatalogStatus: PropertyCatalogData["status"] =
+    propertyData.bookingDate === selectedBookingDate ? propertyData.status : "loading";
+  const properties =
+    propertyCatalogStatus === "loaded" ? propertyData.properties : [];
+  const currentPropertyDetail =
+    selectedPropertyId &&
+    propertyDetailData?.propertyId === selectedPropertyId &&
+    propertyDetailData.bookingDate === selectedBookingDate
+      ? propertyDetailData
+      : null;
+  const propertyDetailStatus = currentPropertyDetail?.status ?? "loading";
+  const selectedProperty =
+    propertyDetailStatus === "loaded" ? currentPropertyDetail?.property ?? null : null;
+  const currentDate = new Date().toISOString().slice(0, 10);
   const currentProfileData =
     authenticatedCustomerId && profileData?.customerId === authenticatedCustomerId
       ? profileData
@@ -1286,6 +1675,120 @@ export default function Home() {
   function retryBookings() {
     setBookingData(null);
     setBookingRetry((retry) => retry + 1);
+  }
+
+  function retryProperties() {
+    setPropertyData({
+      bookingDate: selectedBookingDate,
+      properties: [],
+      status: "loading",
+      error: "",
+    });
+    setPropertyRetry((retry) => retry + 1);
+  }
+
+  function selectProperty(propertyId: string) {
+    if (!SUPPORT_ID_PATTERN.test(propertyId)) return;
+    setSelectedPropertyId(propertyId);
+    setPropertyBookingError("");
+    setPropertyBookingSuccess("");
+  }
+
+  function returnToPropertyList() {
+    setSelectedPropertyId(null);
+    setPropertyDetailData(null);
+    setPropertyBookingError("");
+    setPropertyBookingSuccess("");
+  }
+
+  function changePropertyBookingDate(value: string) {
+    setSelectedBookingDate(value);
+    setPropertyBookingError("");
+    setPropertyBookingSuccess("");
+  }
+
+  async function submitPropertyBooking() {
+    if (propertyBookingInFlight.current) return;
+    if (authStatus !== "authenticated" || !customer) {
+      setPublicBrowsing(false);
+      setAuthMode("login");
+      setAuthError("Sign in to your customer account to request a property visit.");
+      return;
+    }
+    if (!selectedPropertyId || !selectedProperty || !selectedProperty.isAvailable) {
+      setPropertyBookingError("Choose an available property and booking date.");
+      return;
+    }
+    const propertyId = selectedPropertyId;
+    if (!selectedBookingDate || selectedBookingDate < currentDate) {
+      setPropertyBookingError("Choose today or a future booking date.");
+      return;
+    }
+
+    const customerId = customer.id;
+    propertyBookingInFlight.current = true;
+    setPropertyBookingSubmitting(true);
+    setPropertyBookingError("");
+    setPropertyBookingSuccess("");
+    try {
+      const response = await fetch("/api/customer/bookings", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          propertyId,
+          bookingDate: selectedBookingDate,
+        }),
+      });
+      if (authenticatedCustomerIdRef.current !== customerId) return;
+
+      if (response.status === 401) {
+        setBookingData(null);
+        setProfileData(null);
+        setInvoiceData(null);
+        clearSupportState();
+        setCustomer(null);
+        setAuthStatus("unauthenticated");
+        setPublicBrowsing(false);
+        setAuthMode("login");
+        setAuthError("Your customer session expired. Sign in again to book a property.");
+        return;
+      }
+
+      const payload: unknown = await response.json().catch(() => undefined);
+      if (authenticatedCustomerIdRef.current !== customerId) return;
+      if (response.status === 409) {
+        setPropertyBookingError(
+          "This property is no longer available for that date. Choose another date.",
+        );
+        setPropertyRetry((retry) => retry + 1);
+        setPropertyDetailRetry((retry) => retry + 1);
+        return;
+      }
+      if (!response.ok) {
+        setPropertyBookingError(authErrorMessage(payload, response.status));
+        return;
+      }
+      if (!bookingCreationMatches(payload, propertyId, selectedBookingDate)) {
+        setPropertyBookingError("The booking service returned an invalid confirmation.");
+        return;
+      }
+
+      setPropertyBookingSuccess("Booking request received. It is pending review by our team.");
+      setBookingRetry((retry) => retry + 1);
+      setPropertyRetry((retry) => retry + 1);
+      setPropertyDetailRetry((retry) => retry + 1);
+    } catch {
+      if (authenticatedCustomerIdRef.current === customerId) {
+        setPropertyBookingError(
+          "We couldn't submit your booking. Check your connection and try again.",
+        );
+      }
+    } finally {
+      propertyBookingInFlight.current = false;
+      setPropertyBookingSubmitting(false);
+    }
   }
 
   function retryProfile() {
@@ -1793,6 +2296,339 @@ export default function Home() {
     }
   }
 
+  function renderPropertyBrowser() {
+    const showingDetail = selectedPropertyId !== null;
+
+    return (
+      <section aria-labelledby="property-browser-heading" className="space-y-6">
+        <div className="relative overflow-hidden rounded-3xl bg-[#14251f] px-5 py-7 text-white shadow-[0_16px_40px_rgba(20,37,31,0.16)] sm:px-8 sm:py-9">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-10 -top-20 size-64 rounded-full border border-white/10"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-2 -top-12 size-48 rounded-full border border-[#a7c7a8]/20"
+          />
+          <div className="relative flex flex-col justify-between gap-6 md:flex-row md:items-end">
+            <div className="max-w-2xl">
+              <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.17em] text-[#c5d5c9]">
+                EstateHub property collection
+              </p>
+              <h2
+                id="property-browser-heading"
+                className="text-[27px] font-semibold leading-tight tracking-[-0.045em] sm:text-[32px]"
+              >
+                {showingDetail ? "Property details" : "Find a place to call home"}
+              </h2>
+              <p className="mt-2 max-w-xl text-sm leading-6 text-[#c3cec5]">
+                Explore available residences and request a visit for a date that works for you.
+              </p>
+            </div>
+            <label className="grid w-full max-w-[240px] gap-2 text-xs font-semibold text-[#e2e9e2]">
+              Preferred visit date
+              <span className="relative">
+                <CalendarDays
+                  aria-hidden="true"
+                  size={16}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#a7c7a8]"
+                />
+                <input
+                  type="date"
+                  required
+                  min={currentDate}
+                  value={selectedBookingDate}
+                  onChange={(event) => {
+                    if (event.target.value) changePropertyBookingDate(event.target.value);
+                  }}
+                  className="h-11 w-full rounded-xl border border-white/15 bg-white/[0.08] pl-10 pr-3 text-sm text-white outline-none transition focus-visible:ring-2 focus-visible:ring-[#a7c7a8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#14251f] [color-scheme:dark]"
+                />
+              </span>
+            </label>
+          </div>
+        </div>
+
+        {showingDetail ? (
+          <div className="space-y-5">
+            <button
+              type="button"
+              onClick={returnToPropertyList}
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl px-2 text-xs font-semibold text-[#435c49] transition-colors hover:bg-[#edf3ed] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] dark:text-[#d4e2d4] dark:hover:bg-[#213128]"
+            >
+              <ArrowLeft aria-hidden="true" size={15} />
+              Back to properties
+            </button>
+
+            {propertyDetailStatus === "loading" && (
+              <div
+                role="status"
+                className="flex min-h-64 items-center justify-center gap-3 rounded-2xl border border-[#e5e9e3] bg-white text-sm text-[#68736d] dark:border-[#2b3a31] dark:bg-[#19261f] dark:text-[#c2ccc4]"
+              >
+                <span
+                  className="size-5 animate-spin rounded-full border-2 border-[#54775b] border-r-transparent dark:border-[#a7c7a8] dark:border-r-transparent"
+                  aria-hidden="true"
+                />
+                Loading property details...
+              </div>
+            )}
+
+            {propertyDetailStatus === "error" && (
+              <div className="rounded-2xl border border-[#f1d8d5] bg-[#fff8f7] p-5 dark:border-[#653c39] dark:bg-[#2b211f]">
+                <p role="alert" className="text-sm leading-6 text-[#8f443f] dark:text-[#f1c0b9]">
+                  {currentPropertyDetail?.error || "This property could not be loaded."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPropertyDetailRetry((retry) => retry + 1)}
+                  className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-[#203b2c] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#2f533c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] focus-visible:ring-offset-2"
+                >
+                  Try again
+                </button>
+              </div>
+            )}
+
+            {propertyDetailStatus === "loaded" && selectedProperty && (
+              <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.8fr)]">
+                <div className="space-y-5">
+                  <div className="group relative min-h-[280px] overflow-hidden rounded-3xl bg-[#e8ede7] shadow-[0_8px_24px_rgba(27,39,33,0.06)] sm:min-h-[380px] dark:bg-[#24332a]">
+                    <PropertyImage property={selectedProperty} />
+                    {selectedProperty.isDemo && (
+                      <span className="absolute left-4 top-4 rounded-full border border-white/50 bg-[#14251f]/90 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white">
+                        Demo listing
+                      </span>
+                    )}
+                  </div>
+                  <div className="rounded-2xl border border-[#e5e9e3] bg-white p-5 sm:p-6 dark:border-[#2b3a31] dark:bg-[#19261f]">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#64806a] dark:text-[#b7caa9]">
+                      About this property
+                    </p>
+                    <p className="mt-3 whitespace-pre-line text-sm leading-7 text-[#59675d] dark:text-[#c2ccc4]">
+                      {selectedProperty.description || "Contact our team for further property details."}
+                    </p>
+                  </div>
+                </div>
+
+                <article className="rounded-2xl border border-[#e5e9e3] bg-white p-5 shadow-[0_8px_24px_rgba(27,39,33,0.045)] sm:p-7 dark:border-[#2b3a31] dark:bg-[#19261f]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold ${
+                        selectedProperty.isAvailable
+                          ? "bg-[#edf6ef] text-[#356343] dark:bg-[#263b2d] dark:text-[#b9ddbf]"
+                          : "bg-[#fff0ee] text-[#91463f] dark:bg-[#432a28] dark:text-[#f1bcb5]"
+                      }`}
+                    >
+                      <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+                      {selectedProperty.isAvailable
+                        ? "Available for selected date"
+                        : "Unavailable for selected date"}
+                    </span>
+                    {selectedProperty.isDemo && (
+                      <span className="rounded-full bg-[#f7f1e7] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#745a37] dark:bg-[#3b3225] dark:text-[#e3cda6]">
+                        Development demo
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="mt-5 text-2xl font-semibold leading-tight tracking-[-0.04em] text-[#1b2921] sm:text-[30px] dark:text-[#edf2ed]">
+                    {selectedProperty.name}
+                  </h3>
+                  <p className="mt-3 flex items-start gap-2 text-sm leading-6 text-[#657169] dark:text-[#b7c3ba]">
+                    <MapPin aria-hidden="true" size={17} className="mt-0.5 shrink-0 text-[#647b67] dark:text-[#b7caa9]" />
+                    {selectedProperty.address}
+                  </p>
+                  <div className="my-6 border-y border-[#edf0ed] py-5 dark:border-[#2c3b32]">
+                    <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#87918b] dark:text-[#aebbb1]">
+                      Listed price
+                    </p>
+                    <p className="mt-1.5 text-[26px] font-semibold tracking-[-0.04em] text-[#243129] dark:text-[#f3f5f2]">
+                      {formatBookingAmount(selectedProperty.priceMinor, selectedProperty.currency)}
+                    </p>
+                  </div>
+                  <p className="text-xs leading-5 text-[#6e7a71] dark:text-[#b7c3ba]">
+                    Your visit request will be sent to our team for review. No payment is taken here.
+                  </p>
+                  {propertyBookingError && (
+                    <p
+                      role="alert"
+                      className="mt-4 rounded-xl border border-[#f1d8d5] bg-[#fff8f7] px-3.5 py-3 text-xs leading-5 text-[#9a4c46] dark:border-[#653c39] dark:bg-[#2b211f] dark:text-[#f1c0b9]"
+                    >
+                      {propertyBookingError}
+                    </p>
+                  )}
+                  {propertyBookingSuccess && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="mt-4 rounded-xl border border-[#cfe2d1] bg-[#f1f8f1] px-3.5 py-3 text-xs leading-5 text-[#356343] dark:border-[#39573f] dark:bg-[#223428] dark:text-[#b9ddbf]"
+                    >
+                      {propertyBookingSuccess}
+                    </p>
+                  )}
+                  {!customer && (
+                    <p className="mt-4 text-xs leading-5 text-[#657169] dark:text-[#b7c3ba]">
+                      Sign in is required to submit a booking request.
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void submitPropertyBooking()}
+                    disabled={propertyBookingSubmitting || !selectedProperty.isAvailable}
+                    className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#203b2c] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#2f533c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    {propertyBookingSubmitting ? (
+                      <>
+                        <span
+                          className="size-4 animate-spin rounded-full border-2 border-white border-r-transparent"
+                          aria-hidden="true"
+                        />
+                        Sending request...
+                      </>
+                    ) : selectedProperty.isAvailable ? (
+                      <>
+                        Book Now
+                        <ChevronRight aria-hidden="true" size={16} />
+                      </>
+                    ) : (
+                      "Choose another date"
+                    )}
+                  </button>
+                  {propertyBookingSuccess && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPage("My Bookings")}
+                      className="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-xl border border-[#dfe5df] px-4 text-xs font-semibold text-[#435c49] transition-colors hover:bg-[#f8faf8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] dark:border-[#43554a] dark:text-[#d4e2d4] dark:hover:bg-[#223229]"
+                    >
+                      View My Bookings
+                    </button>
+                  )}
+                </article>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#64806a] dark:text-[#b7caa9]">
+                  CURATED RESIDENCES
+                </p>
+                <h3 className="mt-1 text-xl font-semibold tracking-[-0.035em] text-[#1b2921] dark:text-[#edf2ed]">
+                  Properties for your next chapter
+                </h3>
+              </div>
+              <p className="text-xs text-[#77817b] dark:text-[#b7c3ba]">
+                Availability for {formatBookingDate(selectedBookingDate)}
+              </p>
+            </div>
+
+            {propertyCatalogStatus === "loading" && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex min-h-56 items-center justify-center gap-3 rounded-2xl border border-[#e5e9e3] bg-white text-sm text-[#68736d] dark:border-[#2b3a31] dark:bg-[#19261f] dark:text-[#c2ccc4]"
+              >
+                <span
+                  className="size-5 animate-spin rounded-full border-2 border-[#54775b] border-r-transparent dark:border-[#a7c7a8] dark:border-r-transparent"
+                  aria-hidden="true"
+                />
+                Finding properties...
+              </div>
+            )}
+            {propertyCatalogStatus === "error" && (
+              <div className="rounded-2xl border border-[#f1d8d5] bg-[#fff8f7] p-5 dark:border-[#653c39] dark:bg-[#2b211f]">
+                <p role="alert" className="text-sm leading-6 text-[#8f443f] dark:text-[#f1c0b9]">
+                  {propertyData.error || "Properties could not be loaded."}
+                </p>
+                <button
+                  type="button"
+                  onClick={retryProperties}
+                  className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-[#203b2c] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#2f533c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] focus-visible:ring-offset-2"
+                >
+                  Try again
+                </button>
+              </div>
+            )}
+            {propertyCatalogStatus === "loaded" && properties.length === 0 && (
+              <div
+                role="status"
+                className="rounded-2xl border border-dashed border-[#dfe5df] bg-white px-6 py-12 text-center dark:border-[#43554a] dark:bg-[#19261f]"
+              >
+                <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-[#edf3ed] text-[#54775b] dark:bg-[#293a30] dark:text-[#b7caa9]">
+                  <Building2 aria-hidden="true" size={22} />
+                </span>
+                <h3 className="mt-4 text-sm font-semibold text-[#26342b] dark:text-[#edf2ed]">
+                  No properties are available yet
+                </h3>
+                <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-[#77817b] dark:text-[#b7c3ba]">
+                  Please check back soon or contact our team for assistance.
+                </p>
+              </div>
+            )}
+            {propertyCatalogStatus === "loaded" && properties.length > 0 && (
+              <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                {properties.map((property) => (
+                  <PropertyCard
+                    key={property.id}
+                    property={property}
+                    onView={() => selectProperty(property.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    );
+  }
+
+  if (publicBrowsing && authStatus !== "authenticated") {
+    return (
+      <div className="min-h-screen bg-[#f7f8f6] text-[#17231d] dark:bg-[#111a16] dark:text-[#edf2ed]">
+        <header className="border-b border-[#e5e9e3] bg-white dark:border-[#2b3a31] dark:bg-[#18251e]">
+          <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-5 py-4 sm:px-8">
+            <div className="flex items-center gap-3">
+              <span className="grid size-9 place-items-center rounded-xl bg-[#14251f] text-[#a7c7a8]">
+                <Building2 aria-hidden="true" size={19} />
+              </span>
+              <span className="text-[17px] font-semibold tracking-[-0.03em] text-[#1b2921] dark:text-[#edf2ed]">
+                Estate<span className="text-[#54775b] dark:text-[#b7caa9]">Hub</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPublicBrowsing(false);
+                  setAuthMode("login");
+                  setAuthError("");
+                }}
+                className="inline-flex min-h-10 items-center justify-center rounded-xl px-3 text-xs font-semibold text-[#435c49] transition-colors hover:bg-[#f1f5f0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] dark:text-[#d4e2d4] dark:hover:bg-[#223229]"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPublicBrowsing(false);
+                  setAuthMode("register");
+                  setAuthError("");
+                }}
+                className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#203b2c] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#2f533c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] focus-visible:ring-offset-2"
+              >
+                Create account
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto max-w-[1320px] px-5 py-7 sm:px-8 sm:py-9 lg:px-10 lg:py-10">
+          {renderPropertyBrowser()}
+          <footer className="mt-8 border-t border-[#e5e9e3] pt-4 text-[10px] text-[#87918b] dark:border-[#2b3a31] dark:text-[#aebbb1]">
+            EstateHub · Customer portal
+          </footer>
+        </main>
+      </div>
+    );
+  }
+
   if (authStatus !== "authenticated" || !customer) {
     const isRegistering = authMode === "register";
 
@@ -2045,6 +2881,18 @@ export default function Home() {
                     <p className="mt-5 text-center text-[10px] leading-5 text-[#929b95]">
                       Your session is managed by the EstateHub customer portal.
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPage("Browse Properties");
+                        setPublicBrowsing(true);
+                        setAuthError("");
+                      }}
+                      className="mt-4 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#dfe5df] px-4 text-xs font-semibold text-[#435c49] transition-colors hover:bg-[#f8faf8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77987b] dark:border-[#43554a] dark:text-[#d4e2d4] dark:hover:bg-[#223229]"
+                    >
+                      Browse properties
+                      <ChevronRight aria-hidden="true" size={14} />
+                    </button>
                   </>
                 )}
               </section>
@@ -2056,7 +2904,7 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f7f8f6] text-[#17231d]">
+    <div className="min-h-screen bg-[#f7f8f6] text-[#17231d] dark:bg-[#111a16] dark:text-[#edf2ed]">
       <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col md:flex-row">
         <aside className="flex shrink-0 flex-col bg-[#14251f] text-white md:min-h-screen md:w-[248px]">
           <div className="flex items-center justify-between px-5 py-5 md:px-7 md:py-7">
@@ -2127,10 +2975,10 @@ export default function Home() {
         </aside>
 
         <main className="min-w-0 flex-1">
-          <header className="flex h-[76px] items-center justify-between border-b border-[#e9ece8] bg-white px-5 sm:px-8 lg:px-10">
+          <header className="flex h-[76px] items-center justify-between border-b border-[#e9ece8] bg-white px-5 sm:px-8 lg:px-10 dark:border-[#2b3a31] dark:bg-[#18251e]">
             <div>
-              <p className="text-xs text-[#859089]">Customer portal</p>
-              <h1 className="mt-0.5 text-[15px] font-semibold tracking-[-0.02em] text-[#243129]">
+              <p className="text-xs text-[#859089] dark:text-[#aebbb1]">Customer portal</p>
+              <h1 className="mt-0.5 text-[15px] font-semibold tracking-[-0.02em] text-[#243129] dark:text-[#edf2ed]">
                 {selectedPage}
               </h1>
             </div>
@@ -2471,6 +3319,8 @@ export default function Home() {
             </footer>
               </>
             )}
+
+            {selectedPage === "Browse Properties" && renderPropertyBrowser()}
 
             {selectedPage === "My Bookings" && (
               <section aria-labelledby="all-bookings-heading">

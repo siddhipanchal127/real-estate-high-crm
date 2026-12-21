@@ -138,7 +138,7 @@ test("rejects malformed or insecure production origin configuration", () => {
   );
 });
 
-test("uses a localhost origin for development when none is configured", () => {
+test("allows the standard local portal origins for development when none is configured", () => {
   withEnvironment(
     {
       NODE_ENV: "development",
@@ -147,13 +147,21 @@ test("uses a localhost origin for development when none is configured", () => {
       CUSTOMER_PORTAL_ALLOWED_ORIGINS: undefined,
     },
     () => {
+      for (const origin of ["http://localhost:3000", "http://localhost:3001"]) {
+        assert.equal(
+          isSameOriginRequest(
+            request(`${origin}/api/session/logout`, { origin }),
+          ),
+          true,
+        );
+      }
       assert.equal(
         isSameOriginRequest(
-          request("http://localhost:3000/api/session/logout", {
-            origin: "http://localhost:3000",
+          request("http://127.0.0.1:3001/api/session/logout", {
+            origin: "http://127.0.0.1:3001",
           }),
         ),
-        true,
+        false,
       );
     },
   );

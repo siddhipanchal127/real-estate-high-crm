@@ -13,7 +13,7 @@ import { seedDatabase as seedSqliteDatabase } from "../src/services/seed";
 import { createApp } from "../src/postgres/app";
 import { migrateDatabase } from "../src/postgres/db";
 import { importSQLiteDatabase } from "../src/postgres/import-sqlite";
-import { bootstrapAdmin, seedDatabase } from "../src/postgres/services";
+import { bootstrapAdmin, seedDatabase, seedDemoProperties } from "../src/postgres/services";
 
 const jwtSecret = "test-only-secret-that-is-long-enough-to-pass-validation";
 let database: PGlite;
@@ -35,6 +35,11 @@ async function login(email: string): Promise<string> {
 }
 
 const customerPassword = "CustomerPass123!";
+const demoPropertyId = "5fc40a2d-c95a-4999-9ba9-34d18743f0a1";
+
+function futureBookingDate(days = 30): string {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
 
 type TestCustomer = {
   id: string;
@@ -200,7 +205,8 @@ before(async () => {
     email: "admin@realestatehigh.test",
     password: "DemoPass123!",
   });
-  await seedDatabase(pool);
+  await seedDatabase(pool, "test");
+  await seedDemoProperties(pool, "test");
   app = createApp(pool, jwtSecret);
 });
 
@@ -218,6 +224,7 @@ beforeEach(async () => {
   await pool.query("DELETE FROM invoice_documents");
   await pool.query("DELETE FROM invoices");
   await pool.query("DELETE FROM bookings");
+  await pool.query("UPDATE properties SET is_published = TRUE, is_available = TRUE");
   await pool.query("DELETE FROM customers");
   await pool.query("DELETE FROM lead_stage_history");
   await pool.query("DELETE FROM leads");
@@ -443,7 +450,7 @@ test("keeps admin bootstrap and seed operations idempotent", async () => {
     password: "Another-unique-passphrase-2026",
   }), false);
   const before = await pool.query<{ count: string }>("SELECT COUNT(*) AS count FROM users");
-  await seedDatabase(pool);
+  await seedDatabase(pool, "test");
   const after = await pool.query<{ count: string }>("SELECT COUNT(*) AS count FROM users");
   assert.equal(after.rows[0]!.count, before.rows[0]!.count);
 });
@@ -635,6 +642,289 @@ test("isolates customer bookings, invoices, and support requests", async () => {
     customerA.token,
   ).send({ message: "This must not reach Customer B." });
   assert.equal(hiddenMessagePost.status, 404);
+});
+
+test("serves public property listings and details without exposing private fields", async () => {
+  const bookingDate = futureBookingDate();
+  const listing = await request(app)
+    .get("/api/customer/properties")
+    .query({ bookingDate });
+  assert.equal(listing.status, 200);
+  assert.equal(listing.body.bookingDate, bookingDate);
+  assert.ok(listing.body.properties.length >= 3);
+
+  const property = listing.body.properties.find(
+    (item: { id: string }) => item.id === demoPropertyId,
+  );
+  assert.ok(property);
+  assert.deepEqual(Object.keys(property).sort(), [
+    "address",
+    "currency",
+    "description",
+    "id",
+    "imageUrl",
+    "isAvailable",
+    "isDemo",
+    "name",
+    "priceMinor",
+    "slug",
+  ]);
+  assert.equal(property.isDemo, true);
+  assert.equal(property.isAvailable, true);
+  assert.match(property.imageUrl, /^\/properties\/[A-Za-z0-9_-]+\.webp$/);
+
+  const detail = await request(app)
+    .get(`/api/customer/properties/${demoPropertyId}`)
+    .query({ bookingDate });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.property.id, demoPropertyId);
+  assert.equal(detail.body.property.priceMinor, property.priceMinor);
+
+  const missing = await request(app).get(`/api/customer/properties/${randomUUID()}`);
+  assert.equal(missing.status, 404);
+  const invalidDate = await request(app)
+    .get("/api/customer/properties")
+    .query({ bookingDate: "2025-02-30" });
+  assert.equal(invalidDate.status, 400);
+});
+
+test("creates pending bookings from server property data and enforces customer ownership", async () => {
+  const customer = await registerCustomer("property-booking@example.test", "Property Booker");
+  const otherCustomer = await registerCustomer("other-property-booking@example.test");
+  const bookingDate = futureBookingDate();
+  const requestBody = { propertyId: demoPropertyId, bookingDate };
+
+  const unauthenticated = await request(app)
+    .post("/api/customer/bookings")
+    .send(requestBody);
+  const staffAccess = await request(app)
+    .post("/api/customer/bookings")
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send(requestBody);
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(staffAccess.status, 401);
+
+  const spoofedFields = await customerPost("/api/customer/bookings", customer.token)
+    .send({
+      ...requestBody,
+      customerId: otherCustomer.id,
+      propertyName: "Client-supplied property",
+      propertyAddress: "Client-supplied address",
+      amountMinor: 1,
+      currency: "USD",
+      status: "confirmed",
+    });
+  assert.equal(spoofedFields.status, 400);
+
+  const created = await customerPost("/api/customer/bookings", customer.token).send(requestBody);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.booking.bookingDate, bookingDate);
+  assert.equal(created.body.booking.status, "pending");
+  assert.equal(created.body.booking.propertyId, demoPropertyId);
+  assert.equal("customerId" in created.body.booking, false);
+
+  const stored = await pool.query<{
+    customer_id: string;
+    property_id: string;
+    property_name: string;
+    property_address: string;
+    amount_minor: string;
+    currency: string;
+    status: string;
+  }>(
+    `SELECT customer_id, property_id, property_name, property_address,
+      amount_minor::text, currency, status
+     FROM bookings WHERE id = $1`,
+    [created.body.booking.id],
+  );
+  const property = await pool.query<{
+    name: string;
+    address: string;
+    price_minor: string;
+    currency: string;
+  }>(
+    "SELECT name, address, price_minor::text, currency FROM properties WHERE id = $1",
+    [demoPropertyId],
+  );
+  assert.equal(stored.rows[0]!.customer_id, customer.id);
+  assert.equal(stored.rows[0]!.property_id, demoPropertyId);
+  assert.equal(stored.rows[0]!.property_name, property.rows[0]!.name);
+  assert.equal(stored.rows[0]!.property_address, property.rows[0]!.address);
+  assert.equal(stored.rows[0]!.amount_minor, property.rows[0]!.price_minor);
+  assert.equal(stored.rows[0]!.currency, property.rows[0]!.currency);
+  assert.equal(stored.rows[0]!.status, "pending");
+
+  const otherBookings = await customerGet("/api/customer/bookings", otherCustomer.token);
+  assert.deepEqual(otherBookings.body.bookings, []);
+  const adminBookings = await request(app)
+    .get("/api/admin/bookings")
+    .set("Authorization", `Bearer ${managerToken}`);
+  assert.equal(adminBookings.status, 200);
+  assert.equal(adminBookings.body.bookings.length, 1);
+  assert.equal(adminBookings.body.bookings[0].customerName, "Property Booker");
+  assert.equal(adminBookings.body.bookings[0].status, "pending");
+});
+
+test("prevents duplicate property-date bookings and reuses released dates after rejection", async () => {
+  const customer = await registerCustomer();
+  const bookingDate = futureBookingDate(31);
+  const first = await customerPost("/api/customer/bookings", customer.token)
+    .send({ propertyId: demoPropertyId, bookingDate });
+  assert.equal(first.status, 201);
+
+  const unavailableListing = await request(app)
+    .get("/api/customer/properties")
+    .query({ bookingDate });
+  assert.equal(
+    unavailableListing.body.properties.find(
+      (item: { id: string }) => item.id === demoPropertyId,
+    ).isAvailable,
+    false,
+  );
+
+  const duplicate = await customerPost("/api/customer/bookings", customer.token)
+    .send({ propertyId: demoPropertyId, bookingDate });
+  assert.equal(duplicate.status, 409);
+
+  const rejected = await request(app)
+    .patch(`/api/admin/bookings/${first.body.booking.id}/decision`)
+    .set("Authorization", `Bearer ${managerToken}`)
+    .send({ decision: "reject" });
+  assert.equal(rejected.status, 200);
+
+  const second = await customerPost("/api/customer/bookings", customer.token)
+    .send({ propertyId: demoPropertyId, bookingDate });
+  assert.equal(second.status, 201);
+  const approved = await request(app)
+    .patch(`/api/admin/bookings/${second.body.booking.id}/decision`)
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({ decision: "approve" });
+  assert.equal(approved.status, 200);
+
+  const afterApproval = await customerPost("/api/customer/bookings", customer.token)
+    .send({ propertyId: demoPropertyId, bookingDate });
+  assert.equal(afterApproval.status, 409);
+});
+
+test("serializes concurrent bookings and prevents demo property seeding in production", async () => {
+  const customer = await registerCustomer();
+  const bookingDate = futureBookingDate(32);
+  const [first, second] = await Promise.all([
+    customerPost("/api/customer/bookings", customer.token)
+      .send({ propertyId: demoPropertyId, bookingDate }),
+    customerPost("/api/customer/bookings", customer.token)
+      .send({ propertyId: demoPropertyId, bookingDate }),
+  ]);
+  assert.deepEqual([first.status, second.status].sort(), [201, 409]);
+
+  const originalNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    await assert.rejects(
+      seedDemoProperties(pool, "development"),
+      /Demo properties cannot be seeded in production/,
+    );
+    await assert.rejects(
+      seedDatabase(pool, "development"),
+      /Demo accounts cannot be seeded in production/,
+    );
+  } finally {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+  }
+});
+
+test("adds the property catalog without altering historical bookings or invoice ownership", async () => {
+  const migrationDatabase = new PGlite();
+  await migrationDatabase.waitReady;
+  const migrationSocketServer = new PGLiteSocketServer({
+    db: migrationDatabase,
+    port: 0,
+    host: "127.0.0.1",
+    maxConnections: 2,
+  });
+  const temporaryMigrationsDir = fs.mkdtempSync(path.join(os.tmpdir(), "crm-property-migrations-"));
+  let migrationPool: Pool | undefined;
+
+  try {
+    await migrationSocketServer.start();
+    const [host, port] = migrationSocketServer.getServerConn().split(":");
+    migrationPool = new Pool({
+      connectionString: `postgresql://postgres@${host}:${port}/postgres?sslmode=disable`,
+      max: 2,
+    });
+
+    const sourceMigrationsDir = path.resolve(process.cwd(), "migrations", "postgres");
+    const priorMigrations = fs.readdirSync(sourceMigrationsDir)
+      .filter((name) => name.endsWith(".sql") && name < "005_property_catalog.sql");
+    assert.ok(priorMigrations.length > 0);
+    for (const name of priorMigrations) {
+      fs.copyFileSync(
+        path.join(sourceMigrationsDir, name),
+        path.join(temporaryMigrationsDir, name),
+      );
+    }
+    await migrateDatabase(migrationPool, temporaryMigrationsDir);
+
+    const customerId = randomUUID();
+    const bookingId = randomUUID();
+    const invoiceId = randomUUID();
+    await migrationPool.query(
+      `INSERT INTO customers (id, full_name, email, normalized_email, password_hash)
+       VALUES ($1, 'Historical Customer', 'historical@example.test',
+         'historical@example.test', $2)`,
+      [customerId, `$2b$12$${"a".repeat(53)}`],
+    );
+    await migrationPool.query(
+      `INSERT INTO bookings (
+        id, customer_id, property_name, property_address, booking_date, amount_minor
+      ) VALUES ($1, $2, 'Legacy Residence', 'Legacy Address', '2024-06-15', 9900000)`,
+      [bookingId, customerId],
+    );
+    await migrationPool.query(
+      `INSERT INTO invoices (
+        id, customer_id, booking_id, invoice_number, issue_date, amount_minor
+      ) VALUES ($1, $2, $3, 'LEGACY-INVOICE', '2024-06-15', 9900000)`,
+      [invoiceId, customerId, bookingId],
+    );
+
+    const propertyMigration = fs.readdirSync(sourceMigrationsDir)
+      .find((name) => name === "005_property_catalog.sql");
+    assert.ok(propertyMigration);
+    fs.copyFileSync(
+      path.join(sourceMigrationsDir, propertyMigration),
+      path.join(temporaryMigrationsDir, propertyMigration),
+    );
+    await migrateDatabase(migrationPool, temporaryMigrationsDir);
+
+    const preserved = await migrationPool.query<{
+      property_id: string | null;
+      property_name: string;
+      property_address: string;
+      amount_minor: string;
+      invoice_id: string;
+      invoice_booking_id: string;
+    }>(
+      `SELECT b.property_id, b.property_name, b.property_address,
+        b.amount_minor::text, i.id AS invoice_id, i.booking_id AS invoice_booking_id
+       FROM bookings b
+       JOIN invoices i ON i.booking_id = b.id AND i.customer_id = b.customer_id
+       WHERE b.id = $1 AND i.id = $2`,
+      [bookingId, invoiceId],
+    );
+    assert.equal(preserved.rows.length, 1);
+    assert.equal(preserved.rows[0]!.property_id, null);
+    assert.equal(preserved.rows[0]!.property_name, "Legacy Residence");
+    assert.equal(preserved.rows[0]!.property_address, "Legacy Address");
+    assert.equal(preserved.rows[0]!.amount_minor, "9900000");
+    assert.equal(preserved.rows[0]!.invoice_id, invoiceId);
+    assert.equal(preserved.rows[0]!.invoice_booking_id, bookingId);
+  } finally {
+    if (migrationPool) await migrationPool.end();
+    await migrationSocketServer.stop();
+    await migrationDatabase.close();
+    fs.rmSync(temporaryMigrationsDir, { recursive: true, force: true });
+  }
 });
 
 test("lists admin bookings with safe customer fields and role authorization", async () => {

@@ -22,6 +22,7 @@ type Endpoint = {
   methods: string[];
   requiresSession: boolean;
   isSessionCreation: boolean;
+  acceptsBookingDateQuery?: boolean;
   invoiceId?: string;
 };
 
@@ -72,9 +73,31 @@ function endpointFor(segments: string[]): Endpoint | undefined {
   if (segments.length === 1 && segments[0] === "bookings") {
     return {
       segments,
-      methods: ["GET"],
+      methods: ["GET", "POST"],
       requiresSession: true,
       isSessionCreation: false,
+    };
+  }
+  if (segments.length === 1 && segments[0] === "properties") {
+    return {
+      segments,
+      methods: ["GET"],
+      requiresSession: false,
+      isSessionCreation: false,
+      acceptsBookingDateQuery: true,
+    };
+  }
+  if (
+    segments.length === 2 &&
+    segments[0] === "properties" &&
+    UUID_PATTERN.test(segments[1])
+  ) {
+    return {
+      segments,
+      methods: ["GET"],
+      requiresSession: false,
+      isSessionCreation: false,
+      acceptsBookingDateQuery: true,
     };
   }
   if (segments.length === 1 && segments[0] === "invoices") {
@@ -329,6 +352,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isValidBookingDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 function customerForResponse(value: unknown): Record<string, string | null> | undefined {
   if (!isRecord(value)) return undefined;
   const { id, email, fullName, phone } = value;
@@ -375,14 +404,25 @@ async function handleRequest(
     path.length === 0 ||
     pathname.endsWith("/") ||
     pathname.includes("%") ||
-    pathname.includes("\\") ||
-    request.nextUrl.search
+    pathname.includes("\\")
   ) {
     return jsonError(404, "Customer endpoint not found.");
   }
 
   const endpoint = endpointFor(path);
   if (!endpoint) return jsonError(404, "Customer endpoint not found.");
+  const queryEntries = Array.from(request.nextUrl.searchParams.entries());
+  if (
+    queryEntries.length > 0 &&
+    (
+      !endpoint.acceptsBookingDateQuery ||
+      queryEntries.length !== 1 ||
+      queryEntries[0]?.[0] !== "bookingDate" ||
+      !isValidBookingDate(queryEntries[0][1])
+    )
+  ) {
+    return jsonError(404, "Customer endpoint not found.");
+  }
   if (!endpoint.methods.includes(method)) {
     return jsonError(405, "Method not allowed.", endpoint.methods);
   }
@@ -425,6 +465,9 @@ async function handleRequest(
     `${CUSTOMER_API_PREFIX}${endpoint.segments.join("/")}`,
     apiOrigin,
   );
+  if (queryEntries.length === 1) {
+    upstreamUrl.searchParams.set("bookingDate", queryEntries[0]![1]);
+  }
   const headers = new Headers({
     Accept: endpoint.invoiceId ? "application/pdf, application/json" : "application/json",
   });

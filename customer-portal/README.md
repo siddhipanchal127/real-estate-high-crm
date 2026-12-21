@@ -75,8 +75,9 @@ npm run dev -- --port 3001
 ```
 
 Open `http://localhost:3001`. If you use another portal hostname or port, set
-`CUSTOMER_PORTAL_ALLOWED_ORIGINS` to that exact origin. Local development
-defaults to `http://localhost:3000` when the variable is omitted.
+`CUSTOMER_PORTAL_ALLOWED_ORIGINS` to that exact origin. When the variable is
+omitted, local development allows only `http://localhost:3000` and
+`http://localhost:3001`.
 
 ## Authentication and session security
 
@@ -106,8 +107,10 @@ The portal's origin allowlist is for the frontend's public origin, not the
 backend URL. For example, if the frontend is hosted on Vercel and the backend
 on Render, set the frontend's `CUSTOMER_PORTAL_ALLOWED_ORIGINS` to the Vercel
 origin and `CUSTOMER_API_BASE_URL` to the Render backend origin. Add owned
-custom frontend domains to the allowlist as needed. In production, configured
-origins and the backend API URL must use HTTPS.
+custom frontend domains to the allowlist as needed. When no local allowlist is
+configured, development accepts only `http://localhost:3000` and
+`http://localhost:3001`. In production, configured origins and the backend API
+URL must use HTTPS.
 
 ## Build, lint, and tests
 

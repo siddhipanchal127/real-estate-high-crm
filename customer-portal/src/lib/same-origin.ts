@@ -80,7 +80,10 @@ function configuredOrigins(): Set<string> {
       "Configure RENDER_EXTERNAL_HOSTNAME or CUSTOMER_PORTAL_ALLOWED_ORIGINS.",
     );
   }
-  if (origins.size === 0) origins.add("http://localhost:3000");
+  if (origins.size === 0) {
+    origins.add("http://localhost:3000");
+    origins.add("http://localhost:3001");
+  }
 
   return origins;
 }
