@@ -6,6 +6,7 @@ import { inTransaction } from "./db";
 
 const BOOTSTRAP_LOCK_ID = 719204682;
 const SEED_LOCK_ID = 719204683;
+const DEMO_PROPERTY_SEED_LOCK_ID = 719204684;
 
 const bootstrapSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -48,7 +49,14 @@ export async function bootstrapAdmin(pool: Pool, input: BootstrapAdminInput): Pr
   });
 }
 
-export async function seedDatabase(pool: Pool): Promise<void> {
+export async function seedDatabase(pool: Pool, environment: string): Promise<void> {
+  if (environment !== "development" && environment !== "test") {
+    throw new Error("Demo accounts can only be seeded in development or test");
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Demo accounts cannot be seeded in production");
+  }
+
   await inTransaction(pool, async (client) => {
     await client.query("SELECT pg_advisory_xact_lock($1)", [SEED_LOCK_ID]);
     const users = [
@@ -151,5 +159,74 @@ export async function seedDatabase(pool: Pool): Promise<void> {
         [randomUUID(), leadId, lead.stage, userIds.get("admin@realestatehigh.test")!],
       );
     }
+  });
+}
+
+export async function seedDemoProperties(
+  pool: Pool,
+  environment: string,
+): Promise<void> {
+  if (environment !== "development" && environment !== "test") {
+    throw new Error("Demo properties can only be seeded in development or test");
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Demo properties cannot be seeded in production");
+  }
+
+  await inTransaction(pool, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock($1)", [DEMO_PROPERTY_SEED_LOCK_ID]);
+    const properties = [
+      {
+        id: "5fc40a2d-c95a-4999-9ba9-34d18743f0a1",
+        slug: "demo-cedar-grove-residence",
+        name: "DEMO - Cedar Grove Residence",
+        description: "Illustrative family residence listing for development and test environments.",
+        imagePath: "/properties/demo-cedar-grove.webp",
+        address: "DEMO ADDRESS - Whitefield, Bengaluru",
+        priceMinor: "1850000000",
+        currency: "INR",
+      },
+      {
+        id: "a0b29fce-25cb-4812-8b2a-812f316b48d2",
+        slug: "demo-lakeview-apartment",
+        name: "DEMO - Lakeview Apartment",
+        description: "Illustrative premium apartment listing for development and test environments.",
+        imagePath: "/properties/demo-lakeview.webp",
+        address: "DEMO ADDRESS - Powai, Mumbai",
+        priceMinor: "1425000000",
+        currency: "INR",
+      },
+      {
+        id: "80b42c8e-5d6e-4e51-942e-2d4eb03a2d03",
+        slug: "demo-garden-villa",
+        name: "DEMO - Garden Villa",
+        description: "Illustrative garden villa listing for development and test environments.",
+        imagePath: "/properties/demo-garden-villa.webp",
+        address: "DEMO ADDRESS - Sarjapur Road, Bengaluru",
+        priceMinor: "2675000000",
+        currency: "INR",
+      },
+    ] as const;
+
+    for (const property of properties) {
+      await client.query(
+        `INSERT INTO properties (
+          id, slug, name, description, image_path, address, price_minor, currency,
+          is_published, is_available, is_demo
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, TRUE, TRUE)
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          property.id,
+          property.slug,
+          property.name,
+          property.description,
+          property.imagePath,
+          property.address,
+          property.priceMinor,
+          property.currency,
+        ],
+      );
+    }
+
   });
 }
